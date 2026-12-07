@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "generate": "drizzle-kit generate",
     "migrate": "tsx src/migrate-cli.ts",
+    "seed-history": "tsx src/seed-history.ts",
     "test": "vitest run"
   },
   "dependencies": {

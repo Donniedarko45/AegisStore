@@ -95,11 +95,18 @@ A Vercel-style dashboard built on [base-ui](https://base-ui.com), [Sonner](https
 
 Charts follow a validated colour-blind-safe palette, and every chart has a table view. Press **⌘K / Ctrl+K** anywhere.
 
-Fill a fresh stack with demo data:
+### Demo data
+
+Fill a **fresh** stack with a realistic team, ten buckets of real files and 30 days of history:
 
 ```bash
-API_URL=http://localhost:8080 node scripts/seed-demo.mjs
+API_URL=http://localhost:8080 node scripts/seed-demo.mjs                              # through the real API
+docker compose exec api ./node_modules/.bin/tsx ../../packages/db/src/seed-history.ts --demo   # 30 days of history
 ```
+
+`seed-demo` creates six people (sign in as `priya@aegis.local`, `rahul@aegis.local` and so on with `DemoPass123!`), ten buckets with different settings and owners, about 200 files (generated product images, CSV invoices, logs, notebooks, datasets, backups and app builds), version histories, share links, API keys, and three real Simulation Lab runs, including a ransomware drill that is detected and recovered.
+
+`seed-history` is for demo databases only. It dates everything across the last 30 days and backfills node metrics, about 4,000 downloads, sign-ins, a node outage that self-healing repaired, a latency incident, scrubber runs and a false-positive alert. It then re-sequences the audit log and recomputes its hash chain, so **Verify integrity** still passes. Locally (no Docker): `pnpm demo:seed`.
 
 ## Development
 

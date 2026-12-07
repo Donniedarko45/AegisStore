@@ -10,7 +10,8 @@
     "db:generate": "pnpm --filter @aegis/db generate",
     "db:migrate": "pnpm --filter @aegis/db migrate",
     "dev:stack": "node scripts/dev-stack.mjs",
-    "verify:e2e": "node scripts/verify-e2e.mjs"
+    "verify:e2e": "node scripts/verify-e2e.mjs",
+    "demo:seed": "node scripts/seed-demo.mjs && pnpm --filter @aegis/db seed-history -- --demo"
   },
   "devDependencies": {
     "typescript": "^5.9.0",

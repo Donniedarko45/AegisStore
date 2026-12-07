@@ -35,7 +35,7 @@ export function canonicalJson(value: unknown): string {
 }
 
 /** Canonical form that is hashed; the field order is part of the on-disk format. */
-function rowHash(
+export function rowHash(
   prevHash: string,
   r: Pick<AuditRow, 'actorId' | 'actorType' | 'action' | 'resourceType' | 'resourceId' | 'metadata' | 'requestId'> & { createdAt: Date },
 ): string {
