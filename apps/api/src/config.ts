@@ -41,6 +41,8 @@ const schema = z.object({
   SIGNED_URL_MAX_TTL_SEC: envInt(7 * 86_400),
   ALLOWED_ORIGINS: z.string().default(''),
   LOG_LEVEL: z.string().default('info'),
+  /** when set, GET /metrics requires `Authorization: Bearer <token>` */
+  METRICS_TOKEN: z.string().optional(),
 });
 
 export type Config = z.infer<typeof schema> & { allowedOrigins: string[] };

@@ -275,7 +275,10 @@ if (existsSync(RUNTIME)) {
     flagged = now.replicas.find((y) => y.id === bad.id)?.state === 'CORRUPT';
   }
   check('every download returned correct bytes despite a corrupt replica', allGood);
-  check('corrupt replica was detected and marked CORRUPT', flagged);
+  // the repair can finish between two polls, so the audit trail is the reliable witness of detection
+  const seen = flagged || (await waitFor('integrity failure in the audit log', async () =>
+    ((await admin.get(`/api/audit?action=object.integrity_failure&q=${q(ckey)}`)).data.items ?? []).length > 0, 20_000).catch(() => false));
+  check('corrupt replica was detected (marked CORRUPT, or flagged in the audit log and already repaired)', seen);
   const after = (await alice.get(`/api/buckets/${bucket}/object/details?key=${q(ckey)}`)).data;
   // self-healing may already have rewritten the bad copy; either way it must never look healthy while corrupt
   const badNow = after.replicas.find((y) => y.id === bad.id);
@@ -474,6 +477,124 @@ section('16. Live events (SSE)');
   await pump;
   const anonSse = await fetch(`${API}/api/events/stream`);
   check('event stream requires authentication (401)', anonSse.status === 401);
+}
+
+
+section('17. Multipart upload');
+{
+  const mb = `mp-${run}`;
+  await alice.post('/api/buckets', { name: mb });
+  const part1 = randomBytes(5 * 1024 * 1024), part2 = randomBytes(1_200_000), whole = Buffer.concat([part1, part2]);
+  r = await alice.post(`/api/buckets/${mb}/multipart?key=big.bin`, { size: whole.length, contentType: 'application/octet-stream' });
+  check('start a multipart upload (placed on 2 nodes)', r.status === 201 && r.data.nodes.length === 2, JSON.stringify(r.data));
+  const id = r.data.uploadId;
+  const putPart = (n, b) => alice.req('PUT', `/api/buckets/${mb}/multipart/${id}/parts/${n}`, { body: b, headers: { 'content-type': 'application/octet-stream' } });
+  const [p1, p2] = [await putPart(1, part1), await putPart(2, part2)];
+  check('both parts accepted with their SHA-256', p1.status < 300 && p2.status < 300 && p1.data.sha256 === sha(part1) && p2.data.sha256 === sha(part2), `${p1.status} ${p2.status}`);
+  r = await alice.post(`/api/buckets/${mb}/multipart/${id}/complete`, {});
+  check('complete assembles the object', r.status === 201, JSON.stringify(r.data));
+  d = await download(alice, mb, 'big.bin');
+  check('downloaded bytes equal the concatenated parts', d.status === 200 && sha(d.buf) === sha(whole), `${d.status} ${d.buf.length}`);
+  r = await alice.post(`/api/buckets/${mb}/multipart?key=abandoned.bin`, {});
+  const gone = await alice.del(`/api/buckets/${mb}/multipart/${r.data.uploadId}`);
+  check('an unfinished upload can be aborted', gone.status === 200);
+}
+
+section('18. Share links');
+{
+  const sb = `share-${run}`;
+  await alice.post('/api/buckets', { name: sb });
+  const body = randomBytes(40_000);
+  await upload(alice, sb, 'handout.pdf', body, 'application/pdf');
+  r = await alice.post(`/api/buckets/${sb}/object/share?key=handout.pdf`, { expiresInSec: 3600, maxDownloads: 1 });
+  check('create a signed, single-use share link', r.status === 201 && r.data.url.startsWith('/s/'), JSON.stringify(r.data));
+  const first = await fetch(`${API}${r.data.url}`);
+  const firstBuf = Buffer.from(await first.arrayBuffer());
+  check('anyone with the link downloads the exact bytes, no login', first.status === 200 && sha(firstBuf) === sha(body));
+  check('the download limit is enforced (410 on the second use)', (await fetch(`${API}${r.data.url}`)).status === 410);
+  const link2 = (await alice.post(`/api/buckets/${sb}/object/share?key=handout.pdf`, { expiresInSec: 3600 })).data;
+  await alice.del(`/api/shares/${link2.id}`);
+  check('a revoked link stops working (410)', (await fetch(`${API}${link2.url}`)).status === 410);
+  const forged = link2.url.slice(0, -4) + (link2.url.endsWith('aaaa') ? 'bbbb' : 'aaaa');
+  check('a tampered token is rejected (404)', (await fetch(`${API}${forged}`)).status === 404);
+}
+
+section('19. Self-healing after a node failure');
+{
+  const hb = `heal-${run}`;
+  await alice.post('/api/buckets', { name: hb });
+  await upload(alice, hb, 'precious.bin', randomBytes(200_000));
+  const det = (await alice.get(`/api/buckets/${hb}/object/details?key=precious.bin`)).data;
+  const victim = det.replicas[0].nodeName;
+  const nodes = (await admin.get('/api/nodes')).data.items;
+  const vid = nodes.find((n) => n.name === victim).id;
+  r = await admin.post(`/api/simulation/nodes/${vid}/chaos`, { offline: true });
+  check(`Lab crashes ${victim} through its chaos endpoint`, r.status === 200 && r.data.chaos.offline === true, JSON.stringify(r.data));
+  await waitFor(`${victim} OFFLINE`, async () => (await nodeStatus(admin))[victim] === 'OFFLINE', 60_000);
+  check('the crashed node is marked OFFLINE', true);
+  const healed = await waitFor('replicas back at target on healthy nodes', async () => {
+    const x = (await alice.get(`/api/buckets/${hb}/object/details?key=precious.bin`)).data;
+    const good = x.replicas.filter((y) => y.state === 'HEALTHY' && y.nodeName !== victim);
+    return good.length >= x.current.targetReplicas ? good : null;
+  }, 180_000, 2000).catch(() => null);
+  check('self-healing re-replicated the lost copy to another node (after the grace period)', !!healed, healed ? healed.map((h) => h.nodeName).join(',') : 'timed out');
+  r = await admin.get(`/api/healing/jobs?type=REPAIR_REPLICA&bucket=${hb}&limit=20`);
+  check('the repair is visible as a healing job', (r.data.items ?? []).some((j) => j.key === 'precious.bin' && j.status === 'DONE'), JSON.stringify(r.data.items?.map((j) => [j.key, j.status])));
+  await admin.post(`/api/simulation/nodes/${vid}/chaos`, { offline: false });
+  await waitFor(`${victim} back`, async () => (await nodeStatus(admin))[victim] !== 'OFFLINE', 90_000).catch(() => null);
+  check('the node comes back after the fault is cleared', (await nodeStatus(admin))[victim] !== 'OFFLINE');
+}
+
+section('20. Bit rot found by the scrubber');
+{
+  const rb2 = `rot-${run}`;
+  await alice.post('/api/buckets', { name: rb2 });
+  const body = randomBytes(120_000);
+  await upload(alice, rb2, 'ledger.bin', body);
+  r = await admin.post('/api/simulation/corrupt', { bucket: rb2, key: 'ledger.bin' });
+  check('Lab flips bytes in one replica on disk', r.status === 200 && !!r.data.runId, JSON.stringify(r.data));
+  const acts = await waitFor('corrupt replica repaired', async () => {
+    const t = (await admin.get(`/api/simulation/runs/${r.data.runId}`)).data.timeline.map((e) => e.action);
+    return t.includes('replica.repaired') ? t : null;
+  }, 60_000).catch(() => []);
+  check('the scrubber detects the bad checksum and repairs the copy', acts.includes('object.integrity_failure') && acts.includes('replica.repaired'), acts.join(','));
+  d = await download(alice, rb2, 'ledger.bin');
+  check('the object reads back with its original bytes', d.status === 200 && sha(d.buf) === sha(body));
+}
+
+section('21. Ransomware drill: detect, protect, recover');
+{
+  r = await admin.post('/api/simulation/ransomware', { files: 15, autoLock: true });
+  check('drill starts with a stolen-key attacker', r.status === 202 && r.data.bucket.startsWith('sim-ransomware-'), JSON.stringify(r.data));
+  const { bucket: vb, runId } = r.data;
+  await waitFor('drill finished', async () => (await admin.get('/api/simulation')).data.runs.find((x) => x.id === runId)?.status !== 'RUNNING', 90_000);
+  const ev = await waitFor('ransomware alert with protected versions', async () => {
+    const e = (await admin.get('/api/security/events')).data.items.find((x) => x.bucket === vb);
+    return e && ['HIGH', 'CRITICAL'].includes(e.severity) && e.protectedVersions >= 15 ? e : null;
+  }, 60_000).catch(() => null);
+  check('a HIGH/CRITICAL RANSOMWARE alert is raised for the bucket', ev?.kind === 'RANSOMWARE', JSON.stringify(ev));
+  check('every pre-attack version is protected (15 of 15)', ev?.protectedVersions === 15, String(ev?.protectedVersions));
+  check('the bucket locked itself (auto-lock opt-in)', (await admin.get(`/api/buckets/${vb}`)).data.bucket?.protectedMode === true);
+  const plan = (await admin.get(`/api/security/events/${ev?.id}/recovery`)).data;
+  check('recovery plan restores every encrypted file and removes the ransom notes', plan.summary?.restore === 15 && plan.summary?.remove === 8 && plan.summary?.unrecoverable === 0, JSON.stringify(plan.summary));
+  r = await admin.post(`/api/security/events/${ev?.id}/recover`, {});
+  check('one-click recovery restores 15 files', r.status === 200 && r.data.restored === 15 && r.data.failed.length === 0, JSON.stringify(r.data));
+  const inv = await download(admin, vb, 'finance/invoice-001.csv');
+  check('a restored invoice is readable text again', inv.status === 200 && inv.buf.toString('utf8').startsWith('id,customer,amount'));
+}
+
+section('22. Operations');
+{
+  // nginx does not route /metrics (it is for an internal Prometheus), so through :8080 this is skipped
+  const m = await fetch(`${API}/metrics`).catch(() => null);
+  if (m && m.status === 200 && (m.headers.get('content-type') ?? '').startsWith('text/plain')) {
+    const text = await m.text();
+    check('Prometheus /metrics exposes node, replica and request metrics', text.includes('aegis_node_up{') && text.includes('aegis_replicas{') && text.includes('aegis_http_requests_total{'));
+  } else {
+    console.log('  - (skipped: /metrics is not routed through this URL)');
+  }
+  r = await admin.get('/api/audit/verify');
+  check('the audit hash chain verifies end to end', r.status === 200 && r.data.ok === true, JSON.stringify(r.data).slice(0, 200));
 }
 
 // ---------------------------------------------------------------------------------------------

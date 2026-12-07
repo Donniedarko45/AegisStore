@@ -10,6 +10,8 @@ import { RANGES, rangeOf } from '../core/visibility';
 import { requireSiteAdmin, requireUser } from '../plugins/auth';
 
 const listSchema = z.object({
+  /** narrow to one bucket (payload.bucket), e.g. to show an object's repair history */
+  bucket: z.string().max(63).optional(),
   status: z.enum(['QUEUED', 'RUNNING', 'DONE', 'FAILED', 'CANCELLED']).optional(),
   type: z.enum(['REPAIR_REPLICA', 'TRIM_REPLICA', 'VERIFY_REPLICA']).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -79,6 +81,7 @@ export function healingRoutes(app: FastifyInstance, ctx: AppContext) {
           FROM jobs
          WHERE (${q.status ?? null}::text IS NULL OR status = ${q.status ?? ''})
            AND (${q.type ?? null}::text IS NULL OR type = ${q.type ?? ''})
+           AND (${q.bucket ?? null}::text IS NULL OR payload->>'bucket' = ${q.bucket ?? ''})
          ORDER BY (status IN ('RUNNING', 'QUEUED')) DESC, created_at DESC
          LIMIT ${q.limit}`),
     );

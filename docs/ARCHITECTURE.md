@@ -753,7 +753,7 @@ Event types: `node.status`, `node.metrics`, `object.created|deleted`, `replica.r
 
 - **Logs:** pino JSON, `request_id` propagated API → node (`X-Request-Id`), so one upload is traceable across 3 services.
 - **Health:** `/healthz` (liveness), `/readyz` (DB + Redis + ≥ R healthy nodes) on API & Worker; node `/internal/health`.
-- **Metrics:** `/metrics` (Prometheus format): request latency, upload bytes, replica repair counters, queue depth, node risk gauges. Optional Prometheus+Grafana profile in Compose.
+- **Metrics:** `/metrics` (Prometheus format) on the API: per-route request counts and latency histograms, node up/status/risk/usage, replicas by state, healing queue depth, open security alerts and locked buckets. Cluster gauges are read from Postgres at scrape time, so the worker needs no HTTP server. Optional bearer token (`METRICS_TOKEN`). See [`OPERATIONS.md`](OPERATIONS.md).
 - **Backups:** `pg_dump` script + docs (metadata is the crown jewel; blob data are protected by replication — losing Postgres means losing the *map* to the blobs, so back it up; blob dirs carry `meta/<blob-id>.json` sidecars to allow disaster reconstruction as a stretch goal).
 - **Config:** all via env, validated at boot with Zod (fail fast). `.env.example` documents every variable.
 
@@ -834,7 +834,7 @@ Work is staged so each phase ends with something runnable and demoable.
 | **10** Security | Anomaly detector, security events, protected mode, protected recovery |
 | **11** Large files & sharing | Multipart upload, signed URLs |
 | **12** Experience | Simulation Lab, analytics, SSE live updates, audit search page |
-| **13** Hardening | Perf tests, backup/restore doc, security review, docs/OpenAPI |
+| **13** ✅ Hardening | Prometheus `/metrics`, e2e coverage for every Batch 2 feature (142 checks), backup/restore and runbook (`OPERATIONS.md`), ransomware attack-start fix |
 
 ### Future (post-v1)
 
@@ -980,3 +980,13 @@ A full backend audit found the following faults. Each is fixed and covered by a 
 - **Interface:** a ground-up rebuild (see README).
 
 Dataviz decisions follow a validated palette: the categorical slots pass adjacent and all-pairs CVD checks in both themes, and status colours are reserved and always paired with an icon and label. There are no dual axes, and every chart has a table view.
+
+### 17.2 Hardening (Phase 13)
+
+| Finding | Fix |
+|---|---|
+| The ransomware drill sometimes recovered 1 file instead of 30: when the detector ran between the drill's upload phase and its encryption phase, a rate-only MEDIUM alert anchored the attack start at the first upload, so the clean versions counted as part of the attack | The attack start is the actor's first *destructive* action (delete, overwrite, ransom-style key). An open incident that only saw an unusual request rate no longer anchors it (`attackStartFor`, unit-tested). Verified on repeated drills and in e2e §21 |
+| The e2e corruption check was timing-sensitive: a repair could finish between two polls, so CORRUPT was never observed | The audit log's `object.integrity_failure` entry is accepted as evidence of detection |
+| No metrics endpoint | `GET /metrics` (Prometheus text format, no client library) |
+| Batch 2 features had no end-to-end coverage | e2e §17–22: multipart, share links, self-healing after a node crash, bit rot, the ransomware drill with recovery, metrics and audit-chain verification |
+

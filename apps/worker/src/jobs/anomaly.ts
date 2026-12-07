@@ -101,6 +101,27 @@ export function evaluate(w: WindowStats, cfg: AnomalyConfig): { signals: Signal[
   return { signals, severity: BY_RANK[rank]!, kind };
 }
 
+const DESTRUCTIVE: Signal['signal'][] = ['DELETE_BURST', 'OVERWRITE_BURST', 'ENTROPY_SHIFT', 'EXTENSION_CHURN'];
+/** Whether a set of signals shows data being destroyed (not just an unusual request rate). */
+export const isDestructive = (signals: Pick<Signal, 'signal' | 'severity'>[]) =>
+  signals.some((s) => DESTRUCTIVE.includes(s.signal) && RANK[s.severity] >= RANK.MEDIUM);
+
+/**
+ * When did the attack start? At the actor's first destructive action (delete, overwrite of existing
+ * data, ransom-style key). An open incident that so far only saw an unusual request rate does not
+ * anchor it: uploading new data is not an attack, and anchoring there would count the actor's own
+ * clean, pre-attack versions as part of the attack, so recovery could not restore them.
+ */
+export function attackStartFor(
+  existing: { attackStart: Date; destructive: boolean } | null,
+  window: { firstSuspicious: Date | null; firstSeen: Date },
+): Date {
+  const start = window.firstSuspicious ?? window.firstSeen;
+  if (!existing) return start;
+  if (!existing.destructive && window.firstSuspicious) return window.firstSuspicious;
+  return existing.attackStart < start ? existing.attackStart : start;
+}
+
 interface Row {
   bucket: string;
   bucket_id: string;
@@ -189,7 +210,6 @@ export async function detectAnomalies(ctx: WorkerCtx, cfg: AnomalyConfig) {
 }
 
 async function raise(ctx: WorkerCtx, cfg: AnomalyConfig, w: Row, r: ReturnType<typeof evaluate>) {
-  const start = w.first_suspicious ?? w.first_seen;
   const counts = {
     deletes: w.deletes_10m,
     overwrites60s: w.overwrites_60s,
@@ -198,15 +218,18 @@ async function raise(ctx: WorkerCtx, cfg: AnomalyConfig, w: Row, r: ReturnType<t
     opsLastMinute: w.last_minute_ops,
   };
   // one open incident per bucket x actor: later windows update it instead of spamming alerts
-  const [existing] = rows<{ id: string; severity: Severity; attack_start: Date; protected_versions: number; contained: boolean }>(
+  const [existing] = rows<{ id: string; severity: Severity; attack_start: Date; protected_versions: number; contained: boolean; signals: Signal[] }>(
     await ctx.db.execute(sql`
-      SELECT id, severity, attack_start, protected_versions, contained FROM security_events
+      SELECT id, severity, attack_start, protected_versions, contained, signals FROM security_events
        WHERE bucket_id = ${w.bucket_id} AND actor_id IS NOT DISTINCT FROM ${w.actor_id}::uuid
          AND status IN ('OPEN', 'ACKNOWLEDGED') AND last_seen_at > now() - interval '30 minutes'
        ORDER BY created_at DESC LIMIT 1`),
   );
   const severity: Severity = existing && RANK[existing.severity] > RANK[r.severity!] ? existing.severity : r.severity!;
-  const attackStart = existing && new Date(existing.attack_start) < new Date(start) ? new Date(existing.attack_start) : new Date(start);
+  const attackStart = attackStartFor(
+    existing ? { attackStart: new Date(existing.attack_start), destructive: isDestructive(existing.signals ?? []) } : null,
+    { firstSuspicious: w.first_suspicious ? new Date(w.first_suspicious) : null, firstSeen: new Date(w.first_seen) },
+  );
 
   let id: string;
   let escalated = false;

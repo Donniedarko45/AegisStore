@@ -5,6 +5,7 @@ import { AppError, type ApiErrorBody, type ErrorCode } from '@aegis/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppContext } from './context';
 import { rowsOf } from './core/http';
+import { metricsRoutes } from './core/metrics';
 import { apiKeyRoutes } from './modules/apikeys';
 import { auditRoutes } from './modules/audit';
 import { authRoutes } from './modules/auth';
@@ -72,6 +73,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
     reply.code(404).send({ error: { code: 'NOT_FOUND', message: `Route ${req.method} ${req.url} not found`, requestId: req.id } }),
   );
 
+  metricsRoutes(app, ctx);
   registerAuth(app, ctx);
 
   app.get('/healthz', async () => ({ ok: true }));

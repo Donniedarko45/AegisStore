@@ -14,7 +14,7 @@ Browser ──> nginx :8080 (React dashboard + /api proxy)
  node-1     node-2     node-3   (blobs on disk, heartbeat every 5s)
 ```
 
-The full design, from requirements and data model to failure handling and the roadmap, is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+The full design, from requirements and data model to failure handling and the roadmap, is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Running it in production (health, Prometheus metrics, backups, runbook) is in [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 
 ## Demo
 
@@ -59,7 +59,7 @@ docker compose start storage-node-2    # back to HEALTHY after 3 heartbeats
 
 The physical blobs are visible on the host under `runtime/storage-node-N/blobs/<2 chars>/<blob-id>`.
 
-Run the whole demo automatically (115 checks):
+Run the whole demo automatically (140+ checks, including self-healing, bit rot, the ransomware drill with recovery, multipart upload and share links):
 
 ```bash
 API_URL=http://localhost:8080 node scripts/verify-e2e.mjs
