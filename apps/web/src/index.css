@@ -320,9 +320,6 @@ kbd,
 }
 
 /* ------------------------------------------------------------------ brand surfaces */
-.brand-gradient {
-  background: linear-gradient(135deg, var(--brand) 0%, var(--brand-2) 100%);
-}
 /* soft glow behind hero sections: two radial washes over the surface, works in both themes */
 .hero-wash {
   background:

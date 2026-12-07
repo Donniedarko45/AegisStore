@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#4f46e5"/><path d="M16 6l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V9l8-3z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><path d="M12.5 15.5l2.5 2.5 4.5-5" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .t{fill:#171717}.a{stroke:#fafafa}.o{fill:#2f5bea}
+    @media (prefers-color-scheme: dark){.t{fill:#ededed}.a{stroke:#0a0a0a}.o{fill:#5b7cff}}
+  </style>
+  <rect class="t" width="32" height="32" rx="8.5"/>
+  <g class="a" fill="none" stroke-width="3.6">
+    <path d="M16.16 6.7A9.3 9.3 0 0 1 25.19 17.45"/>
+    <path d="M23.97 20.79A9.3 9.3 0 0 1 10.15 23.23"/>
+    <path d="M7.87 20.51A9.3 9.3 0 0 1 12.67 7.32"/>
+  </g>
+  <rect class="o" x="13.1" y="13.1" width="5.8" height="5.8" rx="1.2"/>
+</svg>

@@ -12,7 +12,7 @@ export function activityStyle(a: string): { icon: LucideIcon; color: string } {
   if (a.includes('download')) return { icon: Download, color: 'var(--series-3)' };
   if (a.includes('delete') || a.includes('purge')) return { icon: Trash2, color: 'var(--series-2)' };
   if (a.includes('class')) return { icon: ThermometerSun, color: 'var(--warn)' };
-  if (a.startsWith('node')) return { icon: HardDrive, color: 'var(--warn)' };
+  if (a.startsWith('node')) return { icon: HardDrive, color: a.includes('online') || a.includes('registered') ? 'var(--good)' : 'var(--warn)' };
   if (a.startsWith('simulation')) return { icon: FlaskConical, color: 'var(--kind-video)' };
   if (a.startsWith('share')) return { icon: Link2, color: 'var(--kind-text)' };
   if (a.startsWith('bucket') || a.startsWith('grant')) return { icon: FolderPlus, color: 'var(--series-4)' };

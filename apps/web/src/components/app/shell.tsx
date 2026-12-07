@@ -35,6 +35,7 @@ import { DropdownMenu, MenuItem, MenuLabel, MenuRadio, MenuSeparator, Tip } from
 import { Avatar, Badge, Kbd, Meter, StatusDot, nodeTone } from '../ui/primitives';
 import { Spinner } from '../ui/spinner';
 import { CommandMenu, useCommandMenu } from './command-menu';
+import { LogoMark } from './logo';
 import { UploadPanel } from './uploads';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -75,14 +76,7 @@ const TITLES: Record<string, string> = Object.fromEntries(GROUPS.flatMap((g) => 
 const SETTINGS_TITLES: Record<string, string> = { security: 'Security', 'api-keys': 'API keys', appearance: 'Appearance', system: 'System' };
 
 export function Logo({ className, size = 28 }: { className?: string; size?: number }) {
-  return (
-    <span
-      className={cx('brand-gradient relative grid shrink-0 place-items-center rounded-[9px] text-white shadow-[0_1px_2px_rgb(0_0_0/0.2),inset_0_1px_0_rgb(255_255_255/0.25)]', className)}
-      style={{ width: size, height: size }}
-    >
-      <ShieldCheck style={{ width: size * 0.56, height: size * 0.56 }} strokeWidth={2.25} />
-    </span>
-  );
+  return <LogoMark size={size} className={className} />;
 }
 
 function useSecuritySummary(enabled: boolean) {
@@ -115,7 +109,7 @@ function NavRow({ item, collapsed, count, onNavigate }: { item: NavItem; collaps
     >
       {({ isActive }) => (
         <>
-          {isActive && <span aria-hidden className="brand-gradient absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full" />}
+          {isActive && <span aria-hidden className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full bg-brand" />}
           <item.icon className={cx('size-[17px] shrink-0', isActive ? 'text-brand' : 'text-fg-3 group-hover:text-fg-2')} strokeWidth={isActive ? 2.2 : 2} />
           {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
           {count && count.n > 0 && (

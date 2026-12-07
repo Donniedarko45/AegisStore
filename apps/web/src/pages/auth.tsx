@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Fingerprint, HardDrive, RotateCcw, ShieldCheck, Wrench } from 'lucide-react';
+import { ArrowRight, Fingerprint, HardDrive, RotateCcw, Wrench } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { LogoMark } from '../components/app/logo';
 import { Logo } from '../components/app/shell';
 import { Button } from '../components/ui/button';
 import { ErrorNote, Field, Input } from '../components/ui/primitives';
@@ -34,8 +35,8 @@ function RingArt() {
         <circle cx="100" cy="100" r="70" fill="none" stroke="rgb(255 255 255 / 0.08)" strokeDasharray="2 4" />
       </svg>
       <div className="absolute inset-0 grid place-items-center">
-        <div className="animate-float grid size-20 place-items-center rounded-[22px] bg-gradient-to-br from-[#3b6bff] to-[#16b6d8] shadow-[0_20px_60px_-10px_rgb(59_107_255/0.6),inset_0_1px_0_rgb(255_255_255/0.3)] [animation:float-slow_6s_ease-in-out_infinite]">
-          <ShieldCheck className="size-10 text-white" strokeWidth={2} />
+        <div className="rounded-[22px] shadow-[0_24px_60px_-16px_rgb(91_124_255/0.55)] [animation:float-slow_6s_ease-in-out_infinite]">
+          <LogoMark size={84} ink="#ffffff" paper="#070b1a" accent="#4f72ff" />
         </div>
       </div>
       {[

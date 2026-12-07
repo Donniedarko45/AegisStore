@@ -4,6 +4,7 @@ import { useTheme } from '../lib/theme';
 import { useState, type FormEvent } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { LogoMark } from '../components/app/logo';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog, Modal, SelectBox, SwitchField } from '../components/ui/overlays';
 import { Avatar, Badge, Card, CardHeader, CopyButton, EmptyState, ErrorNote, Field, Input, Mono, PageHeader, RelativeTime, Skeleton, StatusDot, Td, Th } from '../components/ui/primitives';
@@ -42,8 +43,9 @@ function General() {
   return (
     <div className="space-y-4">
       <Card className="overflow-hidden">
-        <div aria-hidden className="brand-gradient relative h-24">
-          <div className="dot-grid absolute inset-0 opacity-30 mix-blend-overlay" />
+        <div aria-hidden className="relative h-24 overflow-hidden bg-fg">
+          <div className="absolute inset-0 [background-image:radial-gradient(var(--bg)_1px,transparent_1px)] [background-size:14px_14px] opacity-20" />
+          <LogoMark variant="bare" size={140} ink="var(--bg)" accent="var(--brand)" className="absolute -top-6 right-6 opacity-25" />
         </div>
         <div className="flex flex-wrap items-end gap-4 px-5 pb-5">
           <span className="relative z-[1] -mt-9 rounded-full bg-surface p-1 shadow-card">
