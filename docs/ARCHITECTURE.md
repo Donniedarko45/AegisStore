@@ -835,6 +835,8 @@ Work is staged so each phase ends with something runnable and demoable.
 | **11** Large files & sharing | Multipart upload, signed URLs |
 | **12** Experience | Simulation Lab, analytics, SSE live updates, audit search page |
 | **13** ✅ Hardening | Prometheus `/metrics`, e2e coverage for every Batch 2 feature (142 checks), backup/restore and runbook (`OPERATIONS.md`), ransomware attack-start fix |
+| **14** ✅ Demo data | `seed-demo` (team, ten buckets of real files, Lab runs through the real API) and `seed-history` (30 days of dated history, re-chained audit log) |
+| **15** ✅ Interface v2 | Brand shell and sidebar, new login, overview hero, bucket content mix, typed file icons and thumbnails, gallery view, in-console previews (image, video, PDF, CSV, JSON, Markdown, logs), security posture and detectors, audit day groups |
 
 ### Future (post-v1)
 

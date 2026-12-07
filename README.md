@@ -65,35 +65,50 @@ Run the whole demo automatically (140+ checks, including self-healing, bit rot, 
 API_URL=http://localhost:8080 node scripts/verify-e2e.mjs
 ```
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Overview](docs/media/screens/overview.jpg) | ![Buckets](docs/media/screens/buckets.jpg) |
+| **Overview:** health score, uptime, KPIs with trends, requests, protection, live topology | **Buckets:** what each bucket holds (by file type), share of all data, protection settings |
+| ![File preview](docs/media/screens/preview.jpg) | ![Gallery](docs/media/screens/gallery.jpg) |
+| **Object sheet:** verified in-console preview (CSV, JSON, Markdown, logs, images, PDF, video), replicas, placement, versions, share links | **Gallery view** with thumbnails, typed file icons, folder cards |
+| ![Security](docs/media/screens/security-dark.jpg) | ![Nodes](docs/media/screens/nodes-dark.jpg) |
+| **Security:** posture, detectors, alerts by severity, incident history with one-click recovery | **Nodes:** risk scores, live heartbeats, self-healing queue, hash ring, uptime |
+
 ## What works today
 
 | Area | Status |
 |---|---|
 | Register/login, admin seeded from `.env`, sessions, API keys (`Authorization: Bearer …`) | ✅ |
-| Buckets: create, search, delete (empty only), versioning flag, public-read | ✅ |
-| Objects: streaming upload (≤ 100 MB) with progress, download, delete, search, filters, sort, pagination | ✅ |
-| Consistent hash ring (128 vnodes/node), 2 replicas on distinct nodes, `503` if fewer than 2 healthy nodes | ✅ |
-| SHA-256 verified on upload (all replicas must match) and on download; bad replicas marked `CORRUPT` | ✅ |
+| Buckets: create, search, delete (empty only), versioning, public-read, per-type content mix | ✅ |
+| Objects: streaming upload with progress, multipart upload for large files, download, delete, search, filters, sort, pagination | ✅ |
+| Consistent hash ring (128 vnodes/node), replicas on distinct nodes, `503` if not enough healthy nodes | ✅ |
+| SHA-256 verified on upload (all replicas must match) and on every download; bad replicas marked `CORRUPT` | ✅ |
 | Replica fallback on node failure; node `OFFLINE` after 15 s, back to `HEALTHY` after probation | ✅ |
+| Failure-risk scoring per node (disk I/O probe, latency, errors, heartbeat stability) with WARNING / HIGH_RISK | ✅ |
+| Self-healing: reconciler, repair and trim jobs, drain of risky nodes, background scrubber that finds bit rot | ✅ |
+| HOT / WARM / COLD classification from access stats; HOT objects get an extra replica and load-aware reads | ✅ |
+| Ransomware and anomaly detection (entropy, ransom file names, delete/overwrite bursts, rate spikes), pre-attack versions frozen, auto-lock, one-click recovery | ✅ |
 | Version restore (including undo-delete within retention), "recently deleted", reference-counted retention purge | ✅ |
+| Signed share links with expiry and download limits | ✅ |
+| In-console previews (images, video, PDF, CSV, JSON, Markdown, logs), verified and audited, not counted as downloads | ✅ |
 | Live updates over SSE: node heartbeats stream into charts, data changes refresh pages without polling | ✅ |
 | Analytics: requests, bandwidth, storage growth, content types, size bands, top downloads, per-node latency/CPU/disk I/O | ✅ |
-| Interactive hash-ring explorer (place any key, simulate node failures), live cluster topology, status-page uptime | ✅ |
+| Interactive hash-ring explorer, live cluster topology, status-page uptime, Simulation Lab (node faults, bit rot, traffic, ransomware drill) | ✅ |
 | Password change, session list with per-device sign-out, admin user management (roles, disable/enable) | ✅ |
 | Permissions: owner, READ/WRITE/ADMIN grants (API + UI), public-read, enforced server-side | ✅ |
-| Tamper-evident (hash-chained) audit log with search and verification | ✅ |
-| Multipart, signed URLs, risk scoring, self-healing, HOT/WARM/COLD, adaptive replication, ransomware detection, simulation lab | ⏳ next phases (see the roadmap in the architecture doc) |
+| Tamper-evident (hash-chained) audit log with search, CSV export and verification | ✅ |
+| Prometheus `/metrics`, backup/restore runbook ([`docs/OPERATIONS.md`](docs/OPERATIONS.md)) | ✅ |
 
 ### The interface
 
-A Vercel-style dashboard built on [base-ui](https://base-ui.com), [Sonner](https://sonner.emilkowal.ski), [cmdk](https://cmdk.paco.me), [NumberFlow](https://number-flow.barvian.me), [recharts](https://recharts.org) and [Liveline](https://github.com/benjitaylor/liveline). Motion follows Emil Kowalski's design-engineering rules:
+A dashboard built on [base-ui](https://base-ui.com), [Sonner](https://sonner.emilkowal.ski), [cmdk](https://cmdk.paco.me), [NumberFlow](https://number-flow.barvian.me), [recharts](https://recharts.org) and [Liveline](https://github.com/benjitaylor/liveline), in light and dark:
 
-- **Curves:** three easing curves only (`--ease-out`, `--ease-in-out`, `--ease-drawer`).
-- **Properties:** only transform and opacity are animated.
-- **Keyboard actions:** none are animated (the ⌘K menu opens instantly).
-- **Reduced motion:** honoured everywhere.
-
-Charts follow a validated colour-blind-safe palette, and every chart has a table view. Press **⌘K / Ctrl+K** anywhere.
+- **Shell:** grouped, collapsible sidebar with live cluster status and storage use; breadcrumbs, an alert bell and ⌘K / Ctrl+K anywhere.
+- **Files:** typed, colour-coded file icons, image thumbnails, a gallery view, and previews that render inside the console. SVG is never rendered from stored bytes, since it can carry script.
+- **Motion:** three easing curves, transform and opacity only, no animation on keyboard actions, and reduced motion honoured everywhere.
+- **Charts:** a colour-blind-safe palette, and every chart has a table view.
 
 ### Demo data
 
