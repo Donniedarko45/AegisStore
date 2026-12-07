@@ -5,26 +5,21 @@ import {
   ArrowUpRight,
   CheckCircle2,
   Database,
-  Download,
   Files,
   FlaskConical,
-  FolderPlus,
-  HardDrive,
-  KeyRound,
   Lock,
   Plus,
   Server,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   Upload,
-  UserRound,
   Wrench,
   XCircle,
   type LucideIcon,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { ActivityIcon } from '../components/app/activity-icon';
 import { useHealing } from '../components/app/healing';
 import { BarList, ChartCard, Legend, SegmentBar, Sparkline, TimeSeries, timeTick, useHidden } from '../components/charts/chart-kit';
 import { Topology } from '../components/figures/topology';
@@ -50,21 +45,6 @@ export function useAnalytics(range: Range) {
     placeholderData: keepPreviousData,
     refetchInterval,
   });
-}
-
-// ---------------------------------------------------------------------------- activity styling
-const tint = (v: string) => `bg-[color-mix(in_srgb,var(${v})_14%,transparent)] text-[var(${v})]`;
-function activityStyle(a: string): { icon: LucideIcon; cls: string } {
-  if (a.includes('integrity') || a.startsWith('security')) return { icon: ShieldAlert, cls: 'bg-bad-soft text-bad-text' };
-  if (a.includes('upload') || a.startsWith('multipart')) return { icon: Upload, cls: tint('--series-1') };
-  if (a.includes('download')) return { icon: Download, cls: tint('--series-3') };
-  if (a.includes('delete') || a.includes('purge')) return { icon: Trash2, cls: tint('--series-2') };
-  if (a.startsWith('replica') || a.includes('restore')) return { icon: Wrench, cls: 'bg-good-soft text-good-text' };
-  if (a.startsWith('node')) return { icon: HardDrive, cls: 'bg-warn-soft text-warn-text' };
-  if (a.startsWith('bucket') || a.startsWith('grant')) return { icon: FolderPlus, cls: tint('--series-4') };
-  if (a.startsWith('apikey') || a.startsWith('share')) return { icon: KeyRound, cls: 'bg-surface-2 text-fg-2' };
-  if (a.startsWith('auth') || a.startsWith('user')) return { icon: UserRound, cls: 'bg-surface-2 text-fg-2' };
-  return { icon: Activity, cls: 'bg-surface-2 text-fg-2' };
 }
 
 // ------------------------------------------------------------------------------------ pieces
@@ -441,14 +421,11 @@ export function OverviewPage() {
           ) : (
             <ul className="divide-y divide-line">
               {(d?.recentActivity ?? []).slice(0, 8).map((ev) => {
-                const { icon: Icon, cls } = activityStyle(ev.action);
                 const m = ev.metadata as Record<string, string | number | undefined>;
                 const what = m.key ?? m.bucket ?? m.name;
                 return (
                   <li key={ev.id} className="flex items-center gap-3 px-5 py-3">
-                    <span className={cx('grid size-8 shrink-0 place-items-center rounded-lg', cls)}>
-                      <Icon className="size-4" />
-                    </span>
+                    <ActivityIcon action={ev.action} />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13px]">
                         <span className="font-medium">{humanizeAction(ev.action)}</span>

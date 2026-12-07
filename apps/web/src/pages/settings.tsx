@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyRound, Laptop, Monitor, Moon, Plus, Server, ShieldCheck, Smartphone, Sun, Trash2, User } from 'lucide-react';
+import { Database, HardDrive, KeyRound, Laptop, Monitor, Moon, Plus, Server, ShieldCheck, Smartphone, Sun, Trash2, User } from 'lucide-react';
 import { useTheme } from '../lib/theme';
 import { useState, type FormEvent } from 'react';
 import { NavLink, useParams } from 'react-router-dom';
@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { Button } from '../components/ui/button';
 import { ConfirmDialog, Modal, SelectBox, SwitchField } from '../components/ui/overlays';
 import { Avatar, Badge, Card, CardHeader, CopyButton, EmptyState, ErrorNote, Field, Input, Mono, PageHeader, RelativeTime, Skeleton, StatusDot, Td, Th } from '../components/ui/primitives';
-import { http, type ApiKeyDto, type SessionDto } from '../lib/api';
+import { http, type ApiKeyDto, type BucketDto, type SessionDto } from '../lib/api';
 import { cx, formatBytes, formatDateTime, formatDuration } from '../lib/format';
 import { useMe, useSystem } from '../lib/queries';
 
@@ -28,23 +28,71 @@ function describeAgent(ua: string | null): { label: string; mobile: boolean } {
 
 function General() {
   const me = useMe().data;
+  const buckets = useQuery({ queryKey: ['buckets', ''], queryFn: () => http.get<{ items: BucketDto[] }>('/api/buckets?q='), enabled: !!me });
+  const keys = useQuery({ queryKey: ['apikeys'], queryFn: () => http.get<{ items: ApiKeyDto[] }>('/api/api-keys'), enabled: !!me });
+  const sessions = useQuery({ queryKey: ['sessions'], queryFn: () => http.get<{ items: SessionDto[] }>('/api/auth/sessions'), enabled: !!me });
   if (!me) return null;
+  const owned = (buckets.data?.items ?? []).filter((b) => b.ownerId === me.id);
+  const footprint = [
+    { icon: Database, label: 'Buckets you own', value: buckets.data ? owned.length.toLocaleString() : '–', to: '/buckets' },
+    { icon: HardDrive, label: 'Data you store', value: buckets.data ? formatBytes(owned.reduce((a, b) => a + (b.totalBytes ?? 0), 0)) : '–', to: '/buckets' },
+    { icon: KeyRound, label: 'Active API keys', value: keys.data ? keys.data.items.filter((k) => !k.revokedAt).length.toLocaleString() : '–', to: '/settings/api-keys' },
+    { icon: Laptop, label: 'Signed-in sessions', value: sessions.data ? sessions.data.items.length.toLocaleString() : '–', to: '/settings/security' },
+  ];
   return (
-    <Card>
-      <CardHeader title="Profile" description="Your account details." />
-      <div className="flex items-center gap-4 border-t border-line px-5 py-5">
-        <Avatar name={me.name} email={me.email} size={52} />
-        <div className="min-w-0">
-          <p className="truncate text-base font-medium">{me.name ?? me.email.split('@')[0]}</p>
-          <p className="truncate text-[13px] text-fg-2">{me.email}</p>
+    <div className="space-y-4">
+      <Card className="overflow-hidden">
+        <div aria-hidden className="brand-gradient relative h-24">
+          <div className="dot-grid absolute inset-0 opacity-30 mix-blend-overlay" />
         </div>
-        <span className="ml-auto">{me.role === 'ADMIN' ? <Badge tone="info">Administrator</Badge> : <Badge>Member</Badge>}</span>
-      </div>
-      <dl className="grid grid-cols-1 gap-4 border-t border-line px-5 py-4 text-[13px] sm:grid-cols-2">
-        <div><dt className="text-fg-2">Member since</dt><dd className="mt-0.5 font-medium">{formatDateTime(me.createdAt)}</dd></div>
-        <div><dt className="text-fg-2">User ID</dt><dd className="mt-0.5 flex items-center gap-1"><Mono className="truncate">{me.id}</Mono><CopyButton text={me.id} label="Copy user ID" /></dd></div>
-      </dl>
-    </Card>
+        <div className="flex flex-wrap items-end gap-4 px-5 pb-5">
+          <span className="relative z-[1] -mt-9 rounded-full bg-surface p-1 shadow-card">
+            <Avatar name={me.name} email={me.email} size={68} />
+          </span>
+          <div className="min-w-0 flex-1 pt-3">
+            <p className="truncate text-lg font-semibold tracking-tight">{me.name ?? me.email.split('@')[0]}</p>
+            <p className="truncate text-[13px] text-fg-2">{me.email}</p>
+          </div>
+          <span>{me.role === 'ADMIN' ? <Badge tone="info"><ShieldCheck className="size-3" /> Administrator</Badge> : <Badge>Member</Badge>}</span>
+        </div>
+        <dl className="grid grid-cols-1 gap-4 border-t border-line px-5 py-4 text-[13px] sm:grid-cols-2">
+          <div><dt className="text-fg-2">Member since</dt><dd className="mt-0.5 font-medium">{formatDateTime(me.createdAt)}</dd></div>
+          <div><dt className="text-fg-2">User ID</dt><dd className="mt-0.5 flex items-center gap-1"><Mono className="truncate">{me.id}</Mono><CopyButton text={me.id} label="Copy user ID" /></dd></div>
+        </dl>
+      </Card>
+      <Card>
+        <CardHeader title="Your footprint" description="What this account owns and has access to right now." />
+        <div className="grid grid-cols-2 border-t border-line md:grid-cols-4 md:divide-x md:divide-line">
+          {footprint.map((f, i) => (
+            <NavLink key={f.label} to={f.to} className={cx('group px-5 py-4 transition-colors hover:bg-surface-2/60', i < 2 && 'max-md:border-b max-md:border-line', i % 2 === 0 && 'max-md:border-r max-md:border-line')}>
+              <span className="grid size-8 place-items-center rounded-lg bg-brand-soft text-brand-text"><f.icon className="size-4" /></span>
+              <p className="mt-3 text-xl font-semibold tabular-nums">{f.value}</p>
+              <p className="text-xs text-fg-2 group-hover:text-fg">{f.label}</p>
+            </NavLink>
+          ))}
+        </div>
+      </Card>
+      <Card>
+        <CardHeader title="Keyboard" description="Move around without the mouse." />
+        <ul className="divide-y divide-line border-t border-line text-[13px]">
+          {[
+            ['Open the command menu', ['Ctrl', 'K']],
+            ['Jump to a bucket, page or action', ['Ctrl', 'K', '→ type']],
+            ['Close a sheet or dialog', ['Esc']],
+            ['Upload into the open folder', ['Drop files']],
+          ].map(([label, ks]) => (
+            <li key={label as string} className="flex items-center justify-between gap-4 px-5 py-2.5">
+              <span className="text-fg-2">{label as string}</span>
+              <span className="flex gap-1">
+                {(ks as string[]).map((k) => (
+                  <kbd key={k} className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-fg-2 shadow-[inset_0_-1px_0_var(--border-2),inset_0_0_0_1px_var(--border)]">{k}</kbd>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
   );
 }
 

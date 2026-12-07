@@ -61,7 +61,7 @@ const diurnal = (ms: number) => {
 const users = await q<{ id: string; email: string; name: string | null }>(`SELECT id, email, name FROM users`);
 const nodes = await q<{ id: string; name: string; used_bytes: number; blob_count: number | null }>(`SELECT id, name, used_bytes, 0 AS blob_count FROM storage_nodes ORDER BY name`);
 const buckets = await q<{ id: string; name: string; owner_id: string; created_at: Date }>(`SELECT id, name, owner_id, created_at FROM buckets`);
-const runs = await q<{ id: string; kind: string; started_at: Date; finished_at: Date | null; scope: { buckets?: string[] } }>(`SELECT id, kind, started_at, finished_at, scope FROM simulation_runs ORDER BY started_at`);
+const runs = await q<{ id: string; kind: string; started_at: Date; finished_at: Date | null; scope: { buckets?: string[]; keys?: string[] } }>(`SELECT id, kind, started_at, finished_at, scope FROM simulation_runs ORDER BY started_at`);
 if (!buckets.some((b) => b.name === 'finance-reports')) throw new Error('run scripts/seed-demo.mjs first');
 const seedStart = (await q<{ min: Date }>(`SELECT min(created_at) AS min FROM audit_logs`))[0]!.min;
 const byEmail = Object.fromEntries(users.map((u) => [u.email, u]));
@@ -98,8 +98,15 @@ const windows = runs.map((r, i) => {
   const [d, h] = RUN_AT[r.kind] ?? [8, 12];
   const offset = istAt(d, h) - r.started_at.getTime();
   runShift.set(r.id, offset);
-  return { run: r, from, to, offset, buckets: (r.scope.buckets ?? []).filter((b) => b.startsWith('sim-')) };
+  return { run: r, from, to, offset, buckets: (r.scope.buckets ?? []).filter((b) => b.startsWith('sim-')), keys: r.scope.keys ?? [], scopeBuckets: r.scope.buckets ?? [] };
 });
+// A run aimed at specific keys (bit rot) owns everything that later happens to those keys, e.g. the scrubber's
+// repair, even when it lands after the next run started; otherwise the heal would move with the wrong run.
+const keyShift = (bucket: string | undefined, key: unknown, ms: number) => {
+  if (!bucket || typeof key !== 'string') return null;
+  const w = [...windows].reverse().find((x) => ms >= x.from && x.keys.includes(key) && x.scopeBuckets.includes(bucket));
+  return w?.offset ?? null;
+};
 const labStart = windows[0]?.from ?? Infinity;
 const shiftFor = (ms: number, bucket?: string) => {
   if (bucket) { const w = windows.find((x) => x.buckets.includes(bucket)); if (w) return w.offset; }
@@ -179,8 +186,8 @@ if (bulk.length) {
   await q(`DELETE FROM security_events WHERE id = ANY($1::uuid[])`, [ids]);
   console.log(`${ids.length} alert(s) raised by the seed's own upload burst removed`);
 }
-const rows = await q<{ id: string; action: string; created_at: Date; metadata: Record<string, unknown>; actor_id: string | null; resource_id: string | null }>(
-  `SELECT id, action, created_at, metadata, actor_id, resource_id FROM audit_logs ORDER BY seq`);
+const rows = await q<{ id: string; action: string; created_at: Date; metadata: Record<string, unknown>; actor_id: string | null; actor_label: string | null; resource_id: string | null }>(
+  `SELECT id, action, created_at, metadata, actor_id, actor_label, resource_id FROM audit_logs ORDER BY seq`);
 const versionByKey = new Map<string, number>();
 for (const v of versions) versionByKey.set(`${v.bucket}\u0000${v.key}\u0000${v.version_no}`, versionAt.get(v.id) ?? v.created_at.getTime());
 const lastVersionAt = (bucket: string, key: string) => {
@@ -194,11 +201,12 @@ for (const r of rows) {
   const bucket = (m.bucket as string | undefined) ?? (m.name as string | undefined);
   const real = r.created_at.getTime();
   let ms: number | null = null;
-  const off = real >= labStart || (bucket?.startsWith('sim-') ?? false) ? shiftFor(real, bucket?.startsWith('sim-') ? bucket : undefined) : null;
+  const off = keyShift(bucket, m.key, real) ?? (real >= labStart || (bucket?.startsWith('sim-') ?? false) ? shiftFor(real, bucket?.startsWith('sim-') ? bucket : undefined) : null);
   if (off !== null) ms = real + off;
   else if (r.action === 'object.upload') ms = versionByKey.get(`${bucket}\u0000${m.key}\u0000${m.versionNo}`) ?? null;
   else if (r.action === 'object.delete') ms = NOW - between(2, 18) * HOUR;
   else if (r.action === 'auth.register') ms = userCreated[r.actor_id ?? r.resource_id ?? ''] ?? null;
+  else if (r.action === 'auth.login' && r.actor_id && userCreated[r.actor_id] && !String(r.actor_label).startsWith('admin@')) ms = userCreated[r.actor_id]! + between(5, 50) * MIN;
   else if (r.action === 'user.update') ms = (r.resource_id && userCreated[r.resource_id] ? userCreated[r.resource_id]! + 12 * MIN : null);
   else if (r.action === 'bucket.create') ms = bucket ? bucketCreated[bucket] ?? null : null;
   else if (r.action.startsWith('bucket.') || r.action.startsWith('grant.')) ms = bucket ? (bucketCreated[bucket] ?? NOW - 20 * DAY) + between(2, 40) * MIN : null;
@@ -215,7 +223,18 @@ for (let i = 0; i < moved.length; i += 500) {
   await q(`UPDATE audit_logs a SET created_at = v.t FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::timestamptz[]) AS t) v WHERE a.id = v.id`,
     [chunk.map((c) => c[0]), chunk.map((c) => c[1])]);
 }
-// the Lab's own tables move with their audit rows
+// the Lab's own tables move with their audit rows; jobs on a run's keys follow that run (see keyShift)
+const keyedJobs: { id: string; offset: number }[] = [];
+for (const w of windows) {
+  if (!w.keys.length) continue;
+  const ids = await q<{ id: string }>(`SELECT id FROM jobs WHERE payload->>'bucket' = ANY($1) AND payload->>'key' = ANY($2) AND created_at >= $3`, [w.scopeBuckets, w.keys, at(w.from)]);
+  for (const { id } of ids) {
+    const i = keyedJobs.findIndex((k) => k.id === id);
+    if (i >= 0) keyedJobs[i] = { id, offset: w.offset };
+    else keyedJobs.push({ id, offset: w.offset });
+  }
+}
+const keyedIds = keyedJobs.map((k) => k.id);
 for (const w of windows) {
   await q(`UPDATE simulation_runs SET started_at = started_at + $2 * interval '1 millisecond', finished_at = finished_at + $2 * interval '1 millisecond' WHERE id = $1`, [w.run.id, w.offset]);
   for (const b of w.buckets) {
@@ -227,7 +246,11 @@ for (const w of windows) {
   }
   await q(`UPDATE jobs SET created_at = created_at + $3 * interval '1 millisecond', started_at = started_at + $3 * interval '1 millisecond',
              finished_at = finished_at + $3 * interval '1 millisecond', run_after = run_after + $3 * interval '1 millisecond'
-            WHERE created_at >= $1 AND created_at < $2`, [at(w.from), at(Math.min(w.to, NOW)), w.offset]);
+            WHERE created_at >= $1 AND created_at < $2 AND NOT (id = ANY($4::uuid[]))`, [at(w.from), at(Math.min(w.to, NOW)), w.offset, keyedIds]);
+}
+for (const k of keyedJobs) {
+  await q(`UPDATE jobs SET created_at = created_at + $2 * interval '1 millisecond', started_at = started_at + $2 * interval '1 millisecond',
+             finished_at = finished_at + $2 * interval '1 millisecond', run_after = run_after + $2 * interval '1 millisecond' WHERE id = $1`, [k.id, k.offset]);
 }
 await q(`UPDATE api_keys SET created_at = now() - (random() * 12 + 8) * interval '1 day', last_used_at = now() - random() * interval '20 hours' WHERE revoked_at IS NULL`);
 await q(`UPDATE share_links SET created_at = created_at - (random() * 20 + 4) * interval '1 hour'`);
@@ -411,6 +434,10 @@ try {
     await client.query(`UPDATE audit_logs a SET prev_hash = v.p, row_hash = v.h FROM (SELECT unnest($1::uuid[]) AS id, unnest($2::text[]) AS p, unnest($3::text[]) AS h) v WHERE a.id = v.id`,
       [c.map((x) => x[0]), c.map((x) => x[1]), c.map((x) => x[2])]);
   }
+  // "last sign-in" follows the (now dated) sign-in history; the admin keeps their real, current session
+  await client.query(`UPDATE users u SET last_login_at = l.t
+                        FROM (SELECT actor_id, max(created_at) AS t FROM audit_logs WHERE action = 'auth.login' GROUP BY 1) l
+                       WHERE l.actor_id = u.id AND u.email <> 'admin@aegis.local'`);
   await client.query(`INSERT INTO settings (key, value) VALUES ('demo.history_seeded', $1::jsonb)`, [JSON.stringify({ at: new Date().toISOString() })]);
   await client.query('COMMIT');
   console.log(`audit log: ${synth.length} history rows added, ${all.length} rows re-chained`);

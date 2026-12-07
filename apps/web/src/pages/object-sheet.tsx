@@ -8,7 +8,7 @@ import { HashRingFigure, walkRing } from '../components/figures/hash-ring';
 import { Button, buttonStyles } from '../components/ui/button';
 import { ConfirmDialog, Segmented, Sheet, TabsBar, Tip } from '../components/ui/overlays';
 import { Sparkline } from '../components/charts/chart-kit';
-import { Badge, CopyButton, ErrorNote, integrityLabel, integrityTone, Mono, NodeStatus, RelativeTime, Skeleton } from '../components/ui/primitives';
+import { Badge, CopyButton, ErrorNote, integrityLabel, Mono, NodeStatus, RelativeTime, Skeleton } from '../components/ui/primitives';
 import { http, objectUrl, type ObjectDetails, type RingData, type ShareLink } from '../lib/api';
 import { useMe } from '../lib/queries';
 import { kindOf } from '../lib/file-kind';

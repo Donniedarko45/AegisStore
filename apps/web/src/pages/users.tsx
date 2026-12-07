@@ -1,19 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, ShieldCheck, UserCheck, UserX, Users } from 'lucide-react';
+import { MoreHorizontal, Search, ShieldCheck, UserCheck, UserX, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { Button } from '../components/ui/button';
-import { ConfirmDialog, DropdownMenu, MenuItem } from '../components/ui/overlays';
+import { ConfirmDialog, DropdownMenu, MenuItem, Segmented } from '../components/ui/overlays';
 import { Avatar, Badge, Card, EmptyState, ErrorNote, Input, PageHeader, RelativeTime, Skeleton, Td, Th } from '../components/ui/primitives';
 import { http, type AdminUser } from '../lib/api';
-import { formatBytes, plural } from '../lib/format';
+import { cx, formatBytes, plural } from '../lib/format';
 import { useMe } from '../lib/queries';
 
 export function UsersPage() {
   const me = useMe().data;
   const qc = useQueryClient();
   const [q, setQ] = useState('');
+  const [role, setRole] = useState<'all' | 'ADMIN' | 'MEMBER' | 'DISABLED'>('all');
   const [pending, setPending] = useState<{ user: AdminUser; change: { role?: 'ADMIN' | 'MEMBER'; status?: 'ACTIVE' | 'DISABLED' } } | null>(null);
   const users = useQuery({ queryKey: ['users'], queryFn: () => http.get<{ items: AdminUser[] }>('/api/users'), enabled: me?.role === 'ADMIN' });
   const update = useMutation({
@@ -25,7 +26,18 @@ export function UsersPage() {
     },
   });
   if (me && me.role !== 'ADMIN') return <Navigate to="/" replace />;
-  const list = (users.data?.items ?? []).filter((u) => !q || u.email.toLowerCase().includes(q.toLowerCase()) || (u.name ?? '').toLowerCase().includes(q.toLowerCase()));
+  const all = users.data?.items ?? [];
+  const list = all
+    .filter((u) => role === 'all' || (role === 'DISABLED' ? u.status === 'DISABLED' : u.role === role))
+    .filter((u) => !q || u.email.toLowerCase().includes(q.toLowerCase()) || (u.name ?? '').toLowerCase().includes(q.toLowerCase()));
+  const totalBytes = all.reduce((a, u) => a + u.bytes, 0);
+  const week = Date.now() - 7 * 86_400_000;
+  const stats = [
+    { label: 'Accounts', value: all.length, sub: `${plural(all.reduce((a, u) => a + u.buckets, 0), 'bucket', 'buckets')} between them` },
+    { label: 'Administrators', value: all.filter((u) => u.role === 'ADMIN').length, sub: 'full access to every bucket' },
+    { label: 'Signed in · 7 days', value: all.filter((u) => u.lastLoginAt && Date.parse(u.lastLoginAt) >= week).length, sub: 'session sign-ins' },
+    { label: 'Disabled', value: all.filter((u) => u.status === 'DISABLED').length, sub: 'cannot sign in or use keys' },
+  ];
   const describe = (p: NonNullable<typeof pending>) =>
     p.change.status === 'DISABLED'
       ? `${p.user.email} will be signed out everywhere and can no longer sign in or use API keys.`
@@ -37,8 +49,25 @@ export function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Users" description={users.data ? `${plural(users.data.items.length, 'account', 'accounts')} in this cluster.` : 'Manage accounts and roles.'} />
-      <Input aria-label="Search users" placeholder="Search by name or email…" value={q} onChange={(e) => setQ(e.target.value)} className="mb-4 max-w-sm" />
+      <PageHeader title="Users" description="Accounts, roles and how much each person stores. Disabling an account signs it out everywhere and revokes its API keys." />
+      {users.data && (
+        <Card className="mb-5 grid grid-cols-2 overflow-hidden md:grid-cols-4 md:divide-x md:divide-line">
+          {stats.map((x, i) => (
+            <div key={x.label} className={cx('px-5 py-4', i < 2 && 'max-md:border-b max-md:border-line', i % 2 === 0 && 'max-md:border-r max-md:border-line')}>
+              <p className="text-[13px] text-fg-2">{x.label}</p>
+              <p className="mt-1 text-[22px] leading-tight font-semibold tabular-nums">{x.value}</p>
+              <p className="mt-0.5 truncate text-xs text-fg-3">{x.sub}</p>
+            </div>
+          ))}
+        </Card>
+      )}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-60 flex-1 sm:max-w-sm">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-3" />
+          <Input aria-label="Search users" placeholder="Search by name or email…" value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
+        </div>
+        <Segmented size="sm" label="Show" value={role} onChange={setRole} options={[{ value: 'all', label: 'Everyone' }, { value: 'ADMIN', label: 'Admins' }, { value: 'MEMBER', label: 'Members' }, { value: 'DISABLED', label: 'Disabled' }]} />
+      </div>
       <Card className="overflow-hidden">
         {users.isLoading ? (
           <div className="space-y-2 p-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-12" />)}</div>
@@ -69,7 +98,14 @@ export function UsersPage() {
                       <Td>{u.role === 'ADMIN' ? <Badge tone="info"><ShieldCheck className="size-3" /> Admin</Badge> : <Badge>Member</Badge>}</Td>
                       <Td>{u.status === 'ACTIVE' ? <Badge tone="good" icon>Active</Badge> : <Badge tone="bad" icon>Disabled</Badge>}</Td>
                       <Td align="right" className="tabular-nums">{u.buckets.toLocaleString()}</Td>
-                      <Td align="right" className="tabular-nums">{formatBytes(u.bytes)}</Td>
+                      <Td align="right" className="tabular-nums">
+                        <span className="inline-flex items-center gap-2.5">
+                          <span className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-surface-2 lg:block" title={`${totalBytes ? Math.round((u.bytes / totalBytes) * 100) : 0}% of all stored data`}>
+                            <span className="block h-full rounded-full bg-brand" style={{ width: `${totalBytes ? Math.max(2, (u.bytes / totalBytes) * 100) : 0}%` }} />
+                          </span>
+                          <span className="w-16">{formatBytes(u.bytes)}</span>
+                        </span>
+                      </Td>
                       <Td className="text-fg-2"><RelativeTime iso={u.lastLoginAt} /></Td>
                       <Td align="right">
                         {!self && (

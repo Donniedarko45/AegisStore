@@ -52,6 +52,46 @@ const text = (s) => Buffer.from(s);
 const blob = (kb) => randomBytes(Math.round(kb * 1024));
 const day = (d) => new Date(Date.now() - d * 86_400_000).toISOString().slice(0, 10);
 
+/**
+ * A real, single-page PDF (so the console can preview it): brand bar, title, a few lines of text and a
+ * simple bar chart, padded with an unreferenced binary stream to a realistic size.
+ */
+function pdf(title, lines, kb = 0) {
+  const ascii = (t) => t.replace(/[^\x20-\x7e]/g, '-').replace(/[()\\]/g, (c) => `\\${c}`);
+  const bars = Array.from({ length: 6 }, () => int(40, 160));
+  const ops = [
+    '0.184 0.357 0.918 rg 0 786 595 56 re f',
+    `BT /F1 20 Tf 1 1 1 rg 40 806 Td (${ascii(title)}) Tj ET`,
+    `BT /F2 10 Tf 0.4 0.42 0.46 rg 40 760 Td (AegisStore demo document - generated ${day(0)}) Tj ET`,
+    ...lines.map((l, i) => `BT /F2 12 Tf 0.1 0.1 0.12 rg 40 ${724 - i * 22} Td (${ascii(l)}) Tj ET`),
+    ...bars.map((h, i) => `${i % 2 ? '0.055 0.647 0.776' : '0.184 0.357 0.918'} rg ${60 + i * 80} 300 48 ${h} re f`),
+    '0.8 0.8 0.82 RG 1 w 40 298 m 555 298 l S',
+  ].join('\n');
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${ops.length} >>\nstream\n${ops}\nendstream`,
+  ];
+  const parts = [Buffer.from('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n', 'latin1')];
+  const offsets = [];
+  let pos = parts[0].length;
+  const push = (b) => { parts.push(b); pos += b.length; };
+  objs.forEach((o, i) => { offsets.push(pos); push(Buffer.from(`${i + 1} 0 obj\n${o}\nendobj\n`, 'latin1')); });
+  const pad = Math.max(0, Math.round(kb * 1024) - pos - 400);
+  if (pad) {
+    offsets.push(pos);
+    push(Buffer.concat([Buffer.from(`${objs.length + 1} 0 obj\n<< /Length ${pad} >>\nstream\n`, 'latin1'), randomBytes(pad), Buffer.from('\nendstream\nendobj\n', 'latin1')]));
+  }
+  const n = offsets.length + 1;
+  const xref = `xref\n0 ${n}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  const xrefAt = pos;
+  push(Buffer.from(`${xref}trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`, 'latin1'));
+  return Buffer.concat(parts);
+}
+
 /** A real PNG: soft gradient with a few translucent shapes (product-shot style). */
 function png(w, h, palette, n = 4) {
   const hex = (c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)];
@@ -146,8 +186,8 @@ console.log(`buckets: ${BUCKETS.length}`);
 const files = [];
 const add = (bucket, key, buf, type) => files.push([bucket, key, buf, type]);
 // research
-for (const qn of [1, 2, 3]) add('research-data', `reports/2026/q${qn}-summary.pdf`, blob(380 + qn * 40), 'application/pdf');
-add('research-data', 'reports/2026/q3-board-deck — FINAL (revised) v12.pdf', blob(2100), 'application/pdf');
+for (const qn of [1, 2, 3]) add('research-data', `reports/2026/q${qn}-summary.pdf`, pdf(`Q${qn} 2026 research summary`, [`Cohort retention at day 30: ${int(38, 52)}%`, `Weekly active researchers: ${int(120, 190)}`, `Datasets published this quarter: ${int(6, 14)}`, 'Highlights: new embeddings pipeline, faster notebook exports.'], 380 + qn * 40), 'application/pdf');
+add('research-data', 'reports/2026/q3-board-deck — FINAL (revised) v12.pdf', pdf('Q3 2026 board update', ['Revenue up 18% quarter on quarter', 'Gross margin 71% (+3 pts)', 'Churn down to 2.1% monthly', 'Storage incidents: 0 data loss, 1 contained ransomware drill', 'Ask: approve second region for replica placement'], 2100), 'application/pdf');
 add('research-data', 'notebooks/churn-analysis.ipynb', json({ cells: [{ cell_type: 'markdown', source: ['# Churn analysis'] }], nbformat: 4 }), 'application/x-ipynb+json');
 add('research-data', 'notebooks/clean_data.py', text('import pandas as pd\n\ndf = pd.read_csv("raw.csv")\ndf = df.dropna()\n'.repeat(60)), 'text/x-python');
 for (const t of ['survey-responses', 'cohort-retention', 'nps-scores', 'feature-usage']) add('research-data', `datasets/${t}.csv`, csvExport(['user_id', 'signup_date', 'events', 'conversion_rate', 'revenue'], 1500), 'text/csv');
@@ -171,9 +211,9 @@ PRODUCTS.slice(0, 6).forEach((p, i) => add('product-images', `catalog/${p}/detai
 add('product-images', 'catalog/index.json', json({ products: PRODUCTS.map((p, i) => ({ sku: `SKU-${4100 + i}`, slug: p, price: int(29, 899) })) }), 'application/json');
 // finance + legal
 for (let m = 1; m <= 18; m++) add('finance-reports', `invoices/2026/invoice-${String(m).padStart(3, '0')}.csv`, invoice(m), 'text/csv');
-for (const mo of ['sept', 'oct', 'nov']) add('finance-reports', `statements/2026-${mo}-bank-statement.pdf`, blob(260), 'application/pdf');
+for (const mo of ['sept', 'oct', 'nov']) add('finance-reports', `statements/2026-${mo}-bank-statement.pdf`, pdf(`Bank statement - ${mo} 2026`, ['Account: Operating (....4821)', `Opening balance: $${int(180, 260)},${int(100, 999)}.00`, `Closing balance: $${int(190, 280)},${int(100, 999)}.00`, `Transactions: ${int(140, 260)}`], 260), 'application/pdf');
 add('finance-reports', 'budget/budget-2026.xlsx', blob(180), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-for (const c of ['msa-globex', 'nda-initech', 'dpa-hooli', 'sow-pied-piper', 'lease-office-blr']) add('legal-contracts', `signed/${c}.pdf`, blob(int(140, 900)), 'application/pdf');
+for (const c of ['msa-globex', 'nda-initech', 'dpa-hooli', 'sow-pied-piper', 'lease-office-blr']) add('legal-contracts', `signed/${c}.pdf`, pdf(`${c.split('-')[0].toUpperCase()} - ${c.split('-').slice(1).join(' ')}`, ['Status: fully executed', `Effective date: ${day(int(20, 200))}`, 'Term: 24 months, auto-renewing', 'Signed by both parties (electronic signature)'], int(140, 900)), 'application/pdf');
 // backups, logs, builds, customer uploads
 for (let d = 10; d >= 1; d--) add('backups', `postgres/${day(d)}.sql.gz`, blob(5400 + d * 60), 'application/gzip');
 add('backups', 'configs/nginx.conf', text('server {\n  listen 8080;\n  location /api/ { proxy_pass http://api:3000; }\n}\n'), 'text/plain');

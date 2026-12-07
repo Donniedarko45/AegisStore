@@ -517,6 +517,13 @@ section('18. Share links');
   check('a revoked link stops working (410)', (await fetch(`${API}${link2.url}`)).status === 410);
   const forged = link2.url.slice(0, -4) + (link2.url.endsWith('aaaa') ? 'bbbb' : 'aaaa');
   check('a tampered token is rejected (404)', (await fetch(`${API}${forged}`)).status === 404);
+  // the console's previews are verified reads that are audited, but not counted as downloads
+  const pv = await fetch(`${API}/api/buckets/${sb}/object?key=handout.pdf&preview=1`, { headers: { cookie: alice.cookie } });
+  check('a console preview returns the verified bytes', pv.status === 200 && sha(Buffer.from(await pv.arrayBuffer())) === sha(body) && pv.headers.get('x-aegis-integrity') === 'verified');
+  const acts = ((await alice.get(`/api/audit?q=${sb}&pageSize=50`)).data.items ?? []).map((i) => i.action);
+  check('previews are audited as object.preview', acts.includes('object.preview'), acts.join(','));
+  const bl = (await alice.get('/api/buckets')).data.items.find((b) => b.name === sb);
+  check('the bucket list reports what is inside and when it was last written', bl?.mix?.[0]?.kind === 'document' && bl.mix[0].bytes === body.length && !!bl.lastWriteAt, JSON.stringify(bl?.mix));
 }
 
 section('19. Self-healing after a node failure');

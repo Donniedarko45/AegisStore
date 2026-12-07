@@ -232,7 +232,7 @@ function PdfView({ url, compact }: { url: string; compact?: boolean }) {
   }, [url]);
   if (err) return <p className="p-4 text-[13px] text-fg-2">Could not load the PDF.</p>;
   if (!src) return <Skeleton className={cx('m-3', compact ? 'h-56' : 'h-[60vh]')} />;
-  return <iframe title="PDF preview" src={src} className={cx('w-full bg-white', compact ? 'h-64' : 'h-[64vh]')} />;
+  return <iframe title="PDF preview" src={`${src}#navpanes=0&view=FitH`} className={cx('w-full bg-white', compact ? 'h-64' : 'h-[64vh]')} />;
 }
 
 // ---------------------------------------------------------------------------------------- pane
@@ -257,6 +257,8 @@ export function FilePreview({
   const url = previewUrl(bucket, objectKey, versionId);
   const textual = mode === 'text' || mode === 'json' || mode === 'markdown' || mode === 'table';
   const text = useQuery({ queryKey: ['preview', bucket, objectKey, versionId], queryFn: () => fetchText(url), enabled: textual, staleTime: 60_000 });
+  const [mediaFailed, setMediaFailed] = useState(false);
+  useEffect(() => setMediaFailed(false), [url]);
 
   if (!mode) {
     return (
@@ -268,14 +270,21 @@ export function FilePreview({
   }
 
   let body: ReactNode;
-  if (mode === 'image') {
+  if ((mode === 'image' || mode === 'video') && mediaFailed) {
+    body = (
+      <div className="flex items-center gap-3 p-4 text-[13px] text-fg-2">
+        <EyeOff className="size-4 shrink-0" />
+        <span>Your browser can’t decode this {mode === 'image' ? 'image' : 'media file'}. The stored bytes are intact (SHA-256 verified); download it to open it locally.</span>
+      </div>
+    );
+  } else if (mode === 'image') {
     body = (
       <div className={cx('grid place-items-center bg-[conic-gradient(var(--surface-2)_25%,transparent_0_50%,var(--surface-2)_0_75%,transparent_0)] bg-[length:16px_16px] p-3', compact ? 'max-h-72' : 'min-h-64')}>
-        <img src={url} alt={objectKey.split('/').pop()} className={cx('max-w-full rounded object-contain shadow-sm', compact ? 'max-h-64' : 'max-h-[62vh]')} />
+        <img src={url} alt={objectKey.split('/').pop()} onError={() => setMediaFailed(true)} className={cx('max-w-full rounded object-contain shadow-sm', compact ? 'max-h-64' : 'max-h-[62vh]')} />
       </div>
     );
   } else if (mode === 'video') {
-    body = <video src={url} controls preload="metadata" className={cx('w-full bg-black', compact ? 'max-h-64' : 'max-h-[62vh]')} />;
+    body = <video src={url} controls preload="metadata" onError={() => setMediaFailed(true)} className={cx('w-full bg-black', compact ? 'max-h-64' : 'max-h-[62vh]')} />;
   } else if (mode === 'pdf') {
     body = <PdfView url={url} compact={compact} />;
   } else if (text.isLoading) {

@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
-import { Activity, ChevronRight, Download, FileDown, FlaskConical, FolderPlus, HardDrive, KeyRound, Link2, Search, ShieldAlert, ShieldCheck, Trash2, Upload, UserRound, Wrench } from 'lucide-react';
+import { Activity, CalendarDays, ChevronRight, FileDown, Link2, Search, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import { toast } from 'sonner';
+import { ActivityIcon } from '../components/app/activity-icon';
 import { Button, buttonStyles } from '../components/ui/button';
 import { Segmented, SelectBox } from '../components/ui/overlays';
 import { Badge, Card, EmptyState, ErrorNote, Input, Mono, PageHeader, RelativeTime, Skeleton, type Tone } from '../components/ui/primitives';
@@ -37,8 +38,6 @@ const ACTORS = [
 type Period = '1h' | '24h' | '7d' | '30d' | 'all';
 const PERIOD_MS: Record<Period, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000, all: 0 };
 
-const iconFor = (a: string) =>
-  a.startsWith('replica.') ? Wrench : a.startsWith('security.') ? ShieldAlert : a.startsWith('share.') ? Link2 : a.startsWith('simulation.') ? FlaskConical : a.includes('upload') ? Upload : a.includes('download') ? Download : a.includes('delete') || a.includes('purge') ? Trash2 : a.startsWith('node') ? HardDrive : a.includes('integrity') || a.includes('mismatch') || a.includes('failed') ? ShieldAlert : a.startsWith('auth') || a.startsWith('user') ? UserRound : a.startsWith('bucket') ? FolderPlus : a.startsWith('apikey') ? KeyRound : Activity;
 const toneFor = (a: string): Tone => (a.includes('fail') || a.includes('mismatch') || a.includes('offline') || a.includes('corrupt') || a.includes('alert') || a.includes('high_risk') ? 'bad' : a.includes('delete') || a.includes('purge') || a.includes('revoke') ? 'warn' : a.includes('online') || a.includes('register') || a.includes('restore') ? 'good' : 'neutral');
 
 /** JSON with keys de-emphasised so values read first. Rendered as text nodes (never innerHTML). */
@@ -67,17 +66,24 @@ function JsonView({ value }: { value: unknown }) {
   );
 }
 
+const dayKey = (iso: string) => new Date(iso).toDateString();
+function dayLabel(iso: string) {
+  const d = new Date(iso);
+  const today = new Date();
+  const y = new Date(Date.now() - 86_400_000);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(d);
+}
+
 function Row({ ev, open, onToggle }: { ev: AuditItem; open: boolean; onToggle: () => void }) {
-  const Icon = iconFor(ev.action);
   const m = ev.metadata as Record<string, unknown>;
   const target = (m.key ?? m.bucket ?? m.name ?? m.email ?? ev.resourceType ?? '') as string;
   return (
     <div className="border-b border-line last:border-0">
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-5 py-3 text-left transition-colors duration-150 hover:bg-surface-2/60">
         <ChevronRight className={cx('size-4 shrink-0 text-fg-3 transition-transform duration-200 ease-out', open && 'rotate-90')} />
-        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-surface-2 text-fg-2">
-          <Icon className="size-4" />
-        </span>
+        <ActivityIcon action={ev.action} />
         <div className="min-w-0 flex-1">
           <p className="flex flex-wrap items-center gap-2 text-[13px]">
             <Badge tone={toneFor(ev.action)}>{humanizeAction(ev.action)}</Badge>
@@ -163,6 +169,27 @@ export function ActivityPage() {
           </>
         }
       />
+      {me?.role === 'ADMIN' && (
+        <div className="mb-4 flex flex-wrap items-center gap-4 overflow-hidden rounded-xl bg-surface p-4 shadow-card">
+          <span className={cx('grid size-10 shrink-0 place-items-center rounded-xl', verify.data ? (verify.data.ok ? 'bg-good-soft text-good-text' : 'bg-bad-soft text-bad-text') : 'bg-brand-soft text-brand-text')}>
+            <Link2 className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1 text-[13px]">
+            <p className="font-medium">
+              {verify.data ? (verify.data.ok ? `Chain intact · ${verify.data.checked.toLocaleString()} entries verified` : `Chain broken at entry #${verify.data.brokenAtSeq}`) : 'Tamper-evident hash chain'}
+            </p>
+            <p className="text-fg-2">Each entry stores the SHA-256 of the one before it, so editing or deleting any row breaks every hash after it.</p>
+          </div>
+          <div aria-hidden className="hidden items-center gap-1 md:flex">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <span key={i} className="flex items-center gap-1">
+                <span className={cx('h-6 w-9 rounded-md shadow-[inset_0_0_0_1px_var(--border-2)]', i === 4 ? 'bg-brand-soft' : 'bg-surface-2')} />
+                {i < 4 && <span className="h-px w-2 bg-[var(--border-2)]" />}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-60 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-3" />
@@ -187,12 +214,20 @@ export function ActivityPage() {
             data={items}
             computeItemKey={(_, ev) => ev.id}
             endReached={() => feed.hasNextPage && !feed.isFetchingNextPage && void feed.fetchNextPage()}
-            itemContent={(_, ev) => (
+            itemContent={(i, ev) => (
+              <>
+                {(i === 0 || dayKey(items[i - 1]!.createdAt) !== dayKey(ev.createdAt)) && (
+                  <div className="flex items-center gap-3 border-b border-line bg-surface-2/50 px-5 py-1.5 text-xs font-medium text-fg-2">
+                    <CalendarDays className="size-3.5 text-fg-3" />
+                    {dayLabel(ev.createdAt)}
+                  </div>
+                )}
               <Row
                 ev={ev}
                 open={open.has(ev.id)}
                 onToggle={() => setOpen((s) => { const n = new Set(s); if (n.has(ev.id)) n.delete(ev.id); else n.add(ev.id); return n; })}
               />
+              </>
             )}
             components={{
               Footer: () => (feed.isFetchingNextPage ? <div className="flex justify-center py-4 text-fg-2"><Spinner /></div> : !feed.hasNextPage && items.length > 20 ? <p className="py-4 text-center text-xs text-fg-3">Beginning of the log</p> : null),
