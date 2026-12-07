@@ -1,12 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ChevronRight, Database, Download, File as FileIcon, Flame, FolderOpen, FolderUp, Globe, History, Lock, RotateCcw, Search, ShieldAlert, Snowflake, ThermometerSun, Trash2, Upload, UserPlus, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, Database, Download, Flame, Folder, FolderOpen, FolderUp, Globe, History, LayoutGrid, List, Lock, RotateCcw, Search, ShieldAlert, ShieldCheck, Snowflake, ThermometerSun, Trash2, Upload, UserPlus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { BucketTile, FileThumb, MixBar, MixLegend } from '../components/app/file-visual';
 import { useUploads } from '../components/app/uploads';
 import { Button, buttonStyles } from '../components/ui/button';
-import { ConfirmDialog, SelectBox, SwitchField, TabsBar, Tip } from '../components/ui/overlays';
-import { Avatar, Badge, Card, CardHeader, EmptyState, ErrorNote, Input, integrityLabel, integrityTone, PageHeader, RelativeTime, Skeleton, Td, Th } from '../components/ui/primitives';
+import { ConfirmDialog, Segmented, SelectBox, SwitchField, TabsBar, Tip } from '../components/ui/overlays';
+import { Avatar, Badge, Card, CardHeader, EmptyState, ErrorNote, Input, integrityLabel, integrityTone, RelativeTime, Skeleton, Td, Th } from '../components/ui/primitives';
 import { ApiError, http, objectUrl, type BucketDto, type DeletedObject, type GrantDto, type ObjectList } from '../lib/api';
 import { cx, formatBytes, middleTruncate, plural, relativeTime } from '../lib/format';
 import { usePollInterval } from '../lib/queries';
@@ -56,6 +57,14 @@ function useWindowDrop(onFiles: (files: File[]) => void, enabled: boolean) {
 }
 
 // ------------------------------------------------------------------------------------ objects
+function FolderGlyph({ size = 28 }: { size?: number }) {
+  return (
+    <span aria-hidden className="grid shrink-0 place-items-center rounded-[7px] bg-[color-mix(in_oklab,var(--kind-archive)_14%,transparent)] text-[var(--kind-archive)] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--kind-archive)_24%,transparent)]" style={{ width: size, height: size }}>
+      <Folder style={{ width: size * 0.52, height: size * 0.52 }} strokeWidth={1.9} fill="currentColor" fillOpacity={0.18} />
+    </span>
+  );
+}
+
 function ObjectsTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean }) {
   const [params, setParams] = useSearchParams();
   const prefix = params.get('prefix') ?? '';
@@ -66,6 +75,20 @@ function ObjectsTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean
   const [sort, setSort] = useState<Sort>('key');
   const [order, setOrder] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
+  const [layout, setLayout] = useState<'list' | 'gallery'>(() => {
+    try {
+      return localStorage.getItem('objects-layout') === 'gallery' ? 'gallery' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('objects-layout', layout);
+    } catch {
+      /* private mode */
+    }
+  }, [layout]);
   const add = useUploads((s) => s.add);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
@@ -189,6 +212,15 @@ function ObjectsTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean
             { value: 'COLD', label: 'Cold' },
           ]}
         />
+        <Segmented
+          label="Layout"
+          value={layout}
+          onChange={setLayout}
+          options={[
+            { value: 'list', label: <List aria-label="List" /> },
+            { value: 'gallery', label: <LayoutGrid aria-label="Gallery" /> },
+          ]}
+        />
       </div>
 
       <Card className="overflow-hidden">
@@ -203,6 +235,46 @@ function ObjectsTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean
             description={canWrite && !searching ? 'Drop files anywhere on this page, or use Upload.' : undefined}
             action={canWrite && !searching && <Button variant="primary" onClick={() => fileInput.current?.click()}><Upload /> Upload files</Button>}
           />
+        ) : layout === 'gallery' ? (
+          <div className={cx('space-y-4 p-4 transition-opacity duration-200', list.isFetching && list.isPlaceholderData && 'opacity-60')}>
+            {!searching && data!.prefixes.length > 0 && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+                {data!.prefixes.map((p) => (
+                  <button key={p.prefix} onClick={() => goPrefix(p.prefix)} className="pressable press-subtle flex items-center gap-3 rounded-xl bg-surface px-3 py-2.5 text-left shadow-card transition-shadow hover:shadow-raised">
+                    <FolderGlyph size={34} />
+                    <span className="min-w-0">
+                      <span className="block truncate text-[13px] font-medium">{p.prefix.slice(prefix.length).replace(/\/$/, '')}</span>
+                      <span className="block text-xs text-fg-2">{plural(p.objects, 'object', 'objects')} · {formatBytes(p.bytes)}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {data!.items.length > 0 && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
+            {data!.items.map((o) => {
+              const name = searching ? o.key : o.key.slice(prefix.length);
+              return (
+                <button key={o.key} onClick={() => openObject(o.key)} className="pressable press-subtle group flex flex-col overflow-hidden rounded-xl bg-surface text-left shadow-card transition-shadow hover:shadow-raised">
+                  <span className="relative aspect-[4/3] overflow-hidden">
+                    <FileThumb bucket={bucket.name} objectKey={o.key} contentType={o.contentType} size={o.size} box="fill" rounded="rounded-none" className="transition-transform duration-300 ease-out group-hover:scale-[1.03]" />
+                    {o.integrity !== 'HEALTHY' && (
+                      <span className="absolute top-2 left-2"><Badge tone={integrityTone(o.integrity)} icon>{integrityLabel(o.integrity)}</Badge></span>
+                    )}
+                  </span>
+                  <span className="border-t border-line px-3 py-2.5">
+                    <span className="block truncate text-[13px] font-medium" title={o.key}>{middleTruncate(name, 40)}</span>
+                    <span className="flex items-center justify-between gap-2 text-xs text-fg-2">
+                      <span className="tabular-nums">{formatBytes(o.size)}</span>
+                      <span className="truncate text-fg-3"><RelativeTime iso={o.createdAt} /></span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+            </div>
+            )}
+          </div>
         ) : (
           <div className={cx('relative overflow-x-auto transition-opacity duration-200 ease-[ease]', list.isFetching && list.isPlaceholderData && 'opacity-60')}>
             <table className="w-full min-w-[800px]">
@@ -222,8 +294,8 @@ function ObjectsTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean
                   data!.prefixes.map((p) => (
                     <tr key={p.prefix} className="cursor-pointer transition-colors duration-150 hover:bg-surface-2/60" onClick={() => goPrefix(p.prefix)}>
                       <Td>
-                        <span className="flex items-center gap-2.5 font-medium">
-                          <FolderOpen className="size-4 shrink-0 text-fg-3" />
+                        <span className="flex items-center gap-3 font-medium">
+                          <FolderGlyph />
                           {p.prefix.slice(prefix.length)}
                         </span>
                       </Td>
@@ -240,9 +312,12 @@ function ObjectsTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean
                   return (
                     <tr key={o.key} className="group cursor-pointer transition-colors duration-150 hover:bg-surface-2/60" onClick={() => openObject(o.key)}>
                       <Td className="max-w-[380px]">
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <FileIcon className="size-4 shrink-0 text-fg-3" />
-                          <span className="truncate" title={o.key}>{middleTruncate(name, 64)}</span>
+                        <span className="flex min-w-0 items-center gap-3">
+                          <FileThumb bucket={bucket.name} objectKey={o.key} contentType={o.contentType} size={o.size} />
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium" title={o.key}>{middleTruncate(name, 64)}</span>
+                            <span className="block truncate text-xs text-fg-3">{o.contentType}</span>
+                          </span>
                         </span>
                       </Td>
                       <Td align="right" className="whitespace-nowrap tabular-nums">{formatBytes(o.size)}</Td>
@@ -339,7 +414,7 @@ function DeletedTab({ bucket, canWrite }: { bucket: BucketDto; canWrite: boolean
             <tbody className="divide-y divide-line">
               {del.data.items.map((o) => (
                 <tr key={o.key}>
-                  <Td className="max-w-[360px]"><span className="flex items-center gap-2.5"><FileIcon className="size-4 shrink-0 text-fg-3" /><span className="truncate" title={o.key}>{o.key}</span></span></Td>
+                  <Td className="max-w-[360px]"><span className="flex items-center gap-3"><FileThumb bucket={bucket.name} objectKey={o.key} contentType="" size={o.size} /><span className="truncate" title={o.key}>{o.key}</span></span></Td>
                   <Td align="right" className="tabular-nums">{formatBytes(o.size)}</Td>
                   <Td className="text-fg-2"><RelativeTime iso={o.deletedAt} /></Td>
                   <Td>{o.purgeAfter ? <span className="text-warn-text">{relativeTime(o.purgeAfter)}</span> : <span className="text-fg-3">kept (versioned)</span>}</Td>
@@ -540,19 +615,43 @@ export function BucketPage() {
 
   return (
     <>
-      <PageHeader
-        eyebrow={<Link to="/buckets" className="hover:text-fg">Buckets</Link>}
-        title={bucket.name}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            <span className="tabular-nums">{plural(bucket.objectCount ?? 0, 'object', 'objects')} · {formatBytes(bucket.totalBytes)}</span>
-            {bucket.publicRead ? <Badge tone="warn"><Globe className="size-3" /> Public read</Badge> : <Badge><Lock className="size-3" /> Private</Badge>}
-            {bucket.versioningEnabled && <Badge tone="info"><History className="size-3" /> Versioned</Badge>}
+      <section className="mb-5 overflow-hidden rounded-2xl bg-surface shadow-card">
+        <div className="hero-wash relative flex flex-wrap items-center gap-4 p-5 md:p-6">
+          <BucketTile name={bucket.name} size={52} locked={bucket.protectedMode} />
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-semibold tracking-[-0.025em] break-words [overflow-wrap:anywhere]">{bucket.name}</h1>
+            <p className="mt-1 text-[13px] text-fg-2">{isOwner ? 'Owned by you' : `Owner ${bucket.ownerEmail ?? 'unknown'}`}</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
             {bucket.protectedMode && <Badge tone="bad"><ShieldAlert className="size-3" /> Locked</Badge>}
+            {bucket.autoLock && !bucket.protectedMode && <Badge tone="good"><ShieldCheck className="size-3" /> Auto-lock on attack</Badge>}
+            {bucket.versioningEnabled && <Badge tone="info"><History className="size-3" /> Versioned</Badge>}
+            {bucket.publicRead ? <Badge tone="warn"><Globe className="size-3" /> Public read</Badge> : <Badge><Lock className="size-3" /> Private</Badge>}
             {!canWrite && <Badge>Read only</Badge>}
-          </span>
-        }
-      />
+          </div>
+        </div>
+        <dl className="grid grid-cols-2 border-t border-line md:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.8fr)] md:divide-x md:divide-line">
+          <div className="px-5 py-3.5 max-md:border-r max-md:border-b max-md:border-line">
+            <dt className="text-xs text-fg-2">Objects</dt>
+            <dd className="mt-0.5 text-lg font-semibold tabular-nums">{(bucket.objectCount ?? 0).toLocaleString()}</dd>
+          </div>
+          <div className="px-5 py-3.5 max-md:border-b max-md:border-line">
+            <dt className="text-xs text-fg-2">Stored</dt>
+            <dd className="mt-0.5 text-lg font-semibold tabular-nums">{formatBytes(bucket.totalBytes)}</dd>
+          </div>
+          <div className="px-5 py-3.5 max-md:col-span-2 max-md:border-b max-md:border-line">
+            <dt className="text-xs text-fg-2">Last write</dt>
+            <dd className="mt-0.5 text-lg font-semibold">{bucket.lastWriteAt ? <RelativeTime iso={bucket.lastWriteAt} /> : '—'}</dd>
+          </div>
+          <div className="col-span-2 min-w-0 px-5 py-3.5 md:col-span-1">
+            <dt className="text-xs text-fg-2">What’s inside</dt>
+            <dd className="mt-2">
+              <MixBar mix={bucket.mix ?? []} height={8} />
+              <MixLegend mix={bucket.mix ?? []} max={4} className="mt-2" />
+            </dd>
+          </div>
+        </dl>
+      </section>
       {bucket.protectedMode && (
         <div className="mb-5 flex items-start gap-3 rounded-lg bg-bad-soft p-3.5 text-[13px] text-bad-text">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" />

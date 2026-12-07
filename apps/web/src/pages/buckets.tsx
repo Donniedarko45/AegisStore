@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Database, Globe, History, LayoutGrid, List, Lock, Plus, Search } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { ArrowUpRight, Database, FlaskConical, Globe, History, LayoutGrid, List, Lock, Plus, Search, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
+import { BucketTile, MixBar, MixLegend } from '../components/app/file-visual';
 import { Button } from '../components/ui/button';
 import { Modal, Segmented, SelectBox, SwitchField } from '../components/ui/overlays';
 import { Badge, Card, EmptyState, ErrorNote, Field, Input, PageHeader, RelativeTime, Skeleton, Td, Th } from '../components/ui/primitives';
 import { http, type BucketDto } from '../lib/api';
+import type { ContentKind } from '../lib/file-kind';
 import { cx, formatBytes, plural } from '../lib/format';
 
 function CreateBucket({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -67,11 +69,103 @@ function CreateBucket({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
 
 type Sort = 'recent' | 'name' | 'size' | 'objects';
 
+const isLab = (b: BucketDto) => b.name.startsWith('sim-');
+
+function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="min-w-0 px-5 py-4">
+      <p className="text-[13px] text-fg-2">{label}</p>
+      <p className="mt-1 text-[22px] leading-tight font-semibold tracking-[-0.02em] tabular-nums">{value}</p>
+      {sub && <p className="mt-0.5 truncate text-xs text-fg-3">{sub}</p>}
+    </div>
+  );
+}
+
+function Summary({ items }: { items: BucketDto[] }) {
+  const bytes = items.reduce((a, b) => a + (b.totalBytes ?? 0), 0);
+  const objects = items.reduce((a, b) => a + (b.objectCount ?? 0), 0);
+  const versioned = items.filter((b) => b.versioningEnabled).length;
+  const guarded = items.filter((b) => b.autoLock).length;
+  const locked = items.filter((b) => b.protectedMode).length;
+  const shared = items.filter((b) => b.permission !== 'OWNER' && b.permission !== 'ADMIN').length;
+  const owners = new Set(items.map((b) => b.ownerId)).size;
+  const mixMap = new Map<ContentKind, number>();
+  for (const b of items) for (const m of b.mix ?? []) mixMap.set(m.kind, (mixMap.get(m.kind) ?? 0) + m.bytes);
+  const mix = [...mixMap.entries()].map(([kind, bytes]) => ({ kind, bytes })).sort((a, b) => b.bytes - a.bytes);
+  return (
+    <Card className="mb-5 overflow-hidden">
+      <div className="grid grid-cols-2 divide-line lg:grid-cols-[repeat(4,minmax(0,1fr))_minmax(0,1.6fr)] lg:divide-x [&>*]:border-line max-lg:[&>*:nth-child(-n+4)]:border-b max-lg:[&>*:nth-child(odd)]:border-r">
+        <Stat label="Buckets" value={items.length} sub={shared ? `${shared} shared with you` : plural(owners, 'owner', 'owners')} />
+        <Stat label="Stored" value={formatBytes(bytes)} sub={`${objects.toLocaleString()} objects`} />
+        <Stat label="Versioned" value={<>{versioned}<span className="text-base font-normal text-fg-3"> / {items.length}</span></>} sub="keep every overwrite" />
+        <Stat label="Ransomware guard" value={<>{guarded}<span className="text-base font-normal text-fg-3"> / {items.length}</span></>} sub={locked ? `${locked} locked right now` : 'auto-lock on attack'} />
+        <div className="col-span-2 min-w-0 px-5 py-4 lg:col-span-1">
+          <p className="text-[13px] text-fg-2">What’s stored</p>
+          <MixBar mix={mix} className="mt-3" height={10} />
+          <MixLegend mix={mix} max={5} className="mt-2.5" />
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function BucketCard({ b, share }: { b: BucketDto; share: number }) {
+  return (
+    <Link to={`/buckets/${encodeURIComponent(b.name)}`} className="pressable press-subtle group block rounded-xl">
+      <Card className="hover-raise flex h-full flex-col p-5">
+        <div className="flex items-start gap-3">
+          <BucketTile name={b.name} size={40} locked={b.protectedMode} />
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 truncate font-medium" title={b.name}>
+              <span className="truncate">{b.name}</span>
+            </p>
+            <p className="truncate text-xs text-fg-2">{b.permission === 'OWNER' ? 'Owned by you' : b.permission === 'ADMIN' && b.ownerEmail ? `Owner ${b.ownerEmail}` : `Shared by ${b.ownerEmail}`}</p>
+          </div>
+          <ArrowUpRight className="size-4 text-fg-3 opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
+        </div>
+        <div className="mt-5 flex items-end justify-between gap-3">
+          <div>
+            <p className="text-[22px] leading-none font-semibold tracking-[-0.02em] tabular-nums">{formatBytes(b.totalBytes)}</p>
+            <p className="mt-1.5 text-xs text-fg-2">
+              {plural(b.objectCount ?? 0, 'object', 'objects')}
+              {share >= 0.005 && <span className="text-fg-3"> · {Math.round(share * 100)}% of all data</span>}
+            </p>
+          </div>
+          {b.lastWriteAt && (
+            <p className="text-right text-xs text-fg-3">
+              Last write
+              <br />
+              <span className="text-fg-2"><RelativeTime iso={b.lastWriteAt} /></span>
+            </p>
+          )}
+        </div>
+        <MixBar mix={b.mix ?? []} className="mt-4" />
+        <MixLegend mix={b.mix ?? []} className="mt-2" />
+        <div className="mt-auto pt-4">
+          <div className="flex flex-wrap gap-1.5 border-t border-line pt-3">
+          {b.protectedMode && <Badge tone="bad"><ShieldAlert className="size-3" /> Locked</Badge>}
+          {isLab(b) && <Badge><FlaskConical className="size-3" /> Lab</Badge>}
+          {b.versioningEnabled && <Badge tone="info"><History className="size-3" /> Versioned</Badge>}
+          {b.autoLock && !b.protectedMode && <Badge tone="good"><ShieldCheck className="size-3" /> Auto-lock</Badge>}
+          {b.publicRead ? <Badge tone="warn"><Globe className="size-3" /> Public</Badge> : <Badge><Lock className="size-3" /> Private</Badge>}
+          </div>
+        </div>
+      </Card>
+    </Link>
+  );
+}
+
 export function BucketsPage() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<Sort>('recent');
-  const [view, setView] = useState<'grid' | 'list'>(() => (localStorage.getItem('buckets-view') as 'grid' | 'list') ?? 'grid');
+  const [sort, setSort] = useState<Sort>('size');
+  const [view, setView] = useState<'grid' | 'list'>(() => {
+    try {
+      return (localStorage.getItem('buckets-view') as 'grid' | 'list') ?? 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const creating = params.get('new') === '1';
   const setCreating = (o: boolean) => setParams(o ? { new: '1' } : {}, { replace: true });
   const { data, isLoading, error, isFetching } = useQuery({ queryKey: ['buckets', ''], queryFn: () => http.get<{ items: BucketDto[] }>('/api/buckets?q=') });
@@ -84,6 +178,7 @@ export function BucketsPage() {
     }
   }, [view]);
 
+  const total = useMemo(() => (data?.items ?? []).reduce((a, b) => a + (b.totalBytes ?? 0), 0), [data]);
   const items = useMemo(() => {
     const term = q.trim().toLowerCase();
     const list = (data?.items ?? []).filter((b) => !term || b.name.includes(term));
@@ -93,20 +188,22 @@ export function BucketsPage() {
       size: (a, b) => (b.totalBytes ?? 0) - (a.totalBytes ?? 0),
       objects: (a, b) => (b.objectCount ?? 0) - (a.objectCount ?? 0),
     };
-    return list.sort(by[sort]);
+    // Simulation Lab buckets sit after real data whatever the sort
+    return list.sort((a, b) => Number(isLab(a)) - Number(isLab(b)) || by[sort](a, b));
   }, [data, q, sort]);
 
   return (
     <>
       <PageHeader
         title="Buckets"
-        description={data ? `${plural(data.items.length, 'bucket', 'buckets')} you can access.` : 'Containers for your objects.'}
+        description="Containers for your objects. Every object in a bucket is replicated, checksummed and watched for ransomware."
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
             <Plus /> Create bucket
           </Button>
         }
       />
+      {data && data.items.length > 0 && <Summary items={data.items} />}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-60 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-3" />
@@ -118,9 +215,9 @@ export function BucketsPage() {
           onChange={setSort}
           className="w-44"
           options={[
+            { value: 'size', label: 'Sort by: Size' },
             { value: 'recent', label: 'Sort by: Newest' },
             { value: 'name', label: 'Sort by: Name' },
-            { value: 'size', label: 'Sort by: Size' },
             { value: 'objects', label: 'Sort by: Objects' },
           ]}
         />
@@ -136,9 +233,9 @@ export function BucketsPage() {
       </div>
 
       {isLoading ? (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-36 rounded-xl" />
+            <Skeleton key={i} className="h-56 rounded-xl" />
           ))}
         </div>
       ) : error ? (
@@ -153,66 +250,44 @@ export function BucketsPage() {
           />
         </Card>
       ) : view === 'grid' ? (
-        <div className={cx('grid grid-cols-1 gap-4 transition-opacity duration-200 sm:grid-cols-2 lg:grid-cols-3', isFetching && 'opacity-80')}>
+        <div className={cx('grid grid-cols-1 gap-4 transition-opacity duration-200 sm:grid-cols-2 xl:grid-cols-3', isFetching && 'opacity-80')}>
           {items.map((b) => (
-            <Link key={b.id} to={`/buckets/${encodeURIComponent(b.name)}`} className="pressable press-subtle group block rounded-xl">
-              <Card className="hover-raise h-full p-5">
-                <div className="flex items-start gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-surface-2 text-fg-2 shadow-[inset_0_0_0_1px_var(--border)]">
-                    <Database className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium" title={b.name}>{b.name}</p>
-                    <p className="truncate text-xs text-fg-2">{b.permission === 'OWNER' ? 'Owned by you' : `Shared by ${b.ownerEmail}`}</p>
-                  </div>
-                </div>
-                <div className="mt-5 flex items-end justify-between gap-3">
-                  <div>
-                    <p className="text-xl font-semibold tracking-tight">{formatBytes(b.totalBytes)}</p>
-                    <p className="text-xs text-fg-2">{plural(b.objectCount ?? 0, 'object', 'objects')}</p>
-                  </div>
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    {b.versioningEnabled && <Badge tone="info"><History className="size-3" /> Versioned</Badge>}
-                    {b.publicRead ? <Badge tone="warn"><Globe className="size-3" /> Public</Badge> : <Badge><Lock className="size-3" /> Private</Badge>}
-                  </div>
-                </div>
-                <p className="mt-4 border-t border-line pt-3 text-xs text-fg-3">
-                  Created <RelativeTime iso={b.createdAt} />
-                </p>
-              </Card>
-            </Link>
+            <BucketCard key={b.id} b={b} share={total ? (b.totalBytes ?? 0) / total : 0} />
           ))}
         </div>
       ) : (
         <Card className="overflow-hidden">
           <div className="relative overflow-x-auto">
-            <table className="w-full min-w-[640px]">
+            <table className="w-full min-w-[820px]">
               <thead className="border-b border-line">
                 <tr>
                   <Th>Name</Th>
                   <Th align="right">Objects</Th>
                   <Th align="right">Size</Th>
-                  <Th>Access</Th>
-                  <Th>Created</Th>
+                  <Th>Contents</Th>
+                  <Th>Protection</Th>
+                  <Th>Last write</Th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {items.map((b) => (
                   <tr key={b.id} className="transition-colors duration-150 hover:bg-surface-2/60">
                     <Td>
-                      <Link to={`/buckets/${encodeURIComponent(b.name)}`} className="flex items-center gap-2 font-medium hover:underline">
-                        <Database className="size-4 text-fg-3" /> {b.name}
+                      <Link to={`/buckets/${encodeURIComponent(b.name)}`} className="flex items-center gap-2.5 font-medium hover:underline">
+                        <BucketTile name={b.name} size={26} locked={b.protectedMode} /> {b.name}
                       </Link>
                     </Td>
                     <Td align="right" className="tabular-nums">{(b.objectCount ?? 0).toLocaleString()}</Td>
                     <Td align="right" className="tabular-nums">{formatBytes(b.totalBytes)}</Td>
+                    <Td className="w-48"><MixBar mix={b.mix ?? []} /></Td>
                     <Td>
                       <span className="flex gap-1.5">
-                        {b.publicRead ? <Badge tone="warn">Public</Badge> : <Badge>Private</Badge>}
+                        {b.protectedMode ? <Badge tone="bad">Locked</Badge> : b.autoLock ? <Badge tone="good">Auto-lock</Badge> : null}
                         {b.versioningEnabled && <Badge tone="info">Versioned</Badge>}
+                        {b.publicRead ? <Badge tone="warn">Public</Badge> : <Badge>Private</Badge>}
                       </span>
                     </Td>
-                    <Td className="text-fg-2"><RelativeTime iso={b.createdAt} /></Td>
+                    <Td className="text-fg-2">{b.lastWriteAt ? <RelativeTime iso={b.lastWriteAt} /> : '—'}</Td>
                   </tr>
                 ))}
               </tbody>

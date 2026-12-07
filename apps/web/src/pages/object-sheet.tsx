@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2, Download, Flame, History, Link2, Lock, RotateCcw, ScanSearch, Snowflake, ThermometerSun, Trash2, XCircle } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { canPreview, FilePreview } from '../components/app/file-preview';
+import { FileGlyph } from '../components/app/file-visual';
 import { HashRingFigure, walkRing } from '../components/figures/hash-ring';
 import { Button, buttonStyles } from '../components/ui/button';
 import { ConfirmDialog, Segmented, Sheet, TabsBar, Tip } from '../components/ui/overlays';
@@ -9,9 +11,10 @@ import { Sparkline } from '../components/charts/chart-kit';
 import { Badge, CopyButton, ErrorNote, integrityLabel, integrityTone, Mono, NodeStatus, RelativeTime, Skeleton } from '../components/ui/primitives';
 import { http, objectUrl, type ObjectDetails, type RingData, type ShareLink } from '../lib/api';
 import { useMe } from '../lib/queries';
+import { kindOf } from '../lib/file-kind';
 import { cx, formatBytes, formatDateTime, relativeTime } from '../lib/format';
 
-type Tab = 'overview' | 'replicas' | 'placement' | 'versions' | 'share';
+type Tab = 'overview' | 'preview' | 'replicas' | 'placement' | 'versions' | 'share';
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -157,6 +160,8 @@ export function ObjectSheet({ bucket, objectKey, canWrite, onClose }: { bucket: 
   const qc = useQueryClient();
   const open = !!objectKey;
   const key = objectKey ?? '';
+  // each object opens on its overview
+  useEffect(() => setTab('overview'), [objectKey]);
 
   const details = useQuery({
     queryKey: ['object', bucket, key],
@@ -206,12 +211,18 @@ export function ObjectSheet({ bucket, objectKey, canWrite, onClose }: { bucket: 
 
   const healthyReplicas = d?.replicas.filter((r) => r.state === 'HEALTHY' && r.nodeStatus !== 'OFFLINE').length ?? 0;
   const fileName = key.split('/').pop() || key;
+  const previewable = !!cur && canPreview(cur.contentType, key, cur.size);
 
   return (
     <Sheet
       open={open}
       onOpenChange={(o) => !o && onClose()}
-      title={fileName}
+      title={
+        <span className="flex min-w-0 items-center gap-2.5">
+          <FileGlyph kind={kindOf(cur?.contentType, key)} size={26} />
+          <span className="truncate">{fileName}</span>
+        </span>
+      }
       description={<span className="font-mono">{bucket}/{key}</span>}
       actions={
         cur && (
@@ -234,6 +245,7 @@ export function ObjectSheet({ bucket, objectKey, canWrite, onClose }: { bucket: 
           onChange={setTab}
           tabs={[
             { value: 'overview', label: 'Overview' },
+            ...(previewable ? [{ value: 'preview' as const, label: 'Preview' }] : []),
             { value: 'replicas', label: 'Replicas', count: d?.replicas.length },
             { value: 'placement', label: 'Placement' },
             { value: 'versions', label: 'Versions', count: d?.versions.length },
@@ -250,10 +262,17 @@ export function ObjectSheet({ bucket, objectKey, canWrite, onClose }: { bucket: 
           </div>
         ) : details.error ? (
           <ErrorNote error={details.error} />
-        ) : !d ? null : tab === 'overview' ? (
+        ) : !d ? null : tab === 'preview' && cur ? (
+          <FilePreview bucket={bucket} objectKey={key} contentType={cur.contentType} size={cur.size} versionId={cur.versionId} />
+        ) : tab === 'overview' ? (
           <>
             {cur ? (
               <>
+                {previewable && (
+                  <div className="mb-4">
+                    <FilePreview bucket={bucket} objectKey={key} contentType={cur.contentType} size={cur.size} versionId={cur.versionId} compact onExpand={() => setTab('preview')} />
+                  </div>
+                )}
                 <div className={cx('mb-4 flex items-start gap-3 rounded-lg p-3.5 text-[13px]', cur.integrity === 'HEALTHY' ? 'bg-good-soft text-good-text' : cur.integrity === 'DEGRADED' ? 'bg-warn-soft text-warn-text' : 'bg-bad-soft text-bad-text')}>
                   {cur.integrity === 'HEALTHY' ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : cur.integrity === 'DEGRADED' ? <AlertTriangle className="mt-0.5 size-4 shrink-0" /> : <XCircle className="mt-0.5 size-4 shrink-0" />}
                   <div>

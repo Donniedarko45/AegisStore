@@ -209,12 +209,12 @@ const popupBase =
 const itemBase =
   'flex h-8 cursor-default items-center gap-2 rounded-md px-2 text-sm text-fg outline-none select-none data-disabled:opacity-50 data-highlighted:bg-surface-2 [&_svg]:size-4 [&_svg]:text-fg-2';
 
-export function DropdownMenu({ trigger, children, align = 'end', width = 'min-w-48' }: { trigger: ReactElement; children: ReactNode; align?: 'start' | 'center' | 'end'; width?: string }) {
+export function DropdownMenu({ trigger, children, align = 'end', width = 'min-w-48', side = 'bottom' }: { trigger: ReactElement; children: ReactNode; align?: 'start' | 'center' | 'end'; width?: string; side?: 'top' | 'bottom' | 'left' | 'right' }) {
   return (
     <Menu.Root>
       <Menu.Trigger render={trigger} />
       <Menu.Portal>
-        <Menu.Positioner sideOffset={6} align={align} className="z-[60]">
+        <Menu.Positioner sideOffset={6} side={side} align={align} className="z-[60]">
           <Menu.Popup className={cx(popupBase, width)}>{children}</Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

@@ -5,6 +5,7 @@ import {
   setGrantSchema,
   updateBucketSchema,
   type BucketDto,
+  type ContentKind,
 } from '@aegis/shared';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context';
@@ -13,6 +14,21 @@ import { audit } from '../core/audit';
 import { isUniqueViolation, iso, parse, rowsOf } from '../core/http';
 import { publishEvent } from '../core/redis';
 import { requireUser } from '../plugins/auth';
+
+/** Coarse content family for the bucket "what's inside" bar; mirrors kindOf() in the web app. */
+const CONTENT_KIND_SQL = sql.raw(`CASE
+  WHEN v.content_type = 'application/octet-stream' AND o.key ~* '\\.(zip|gz|tgz|tar|7z|rar|apk|ipa|dmg|exe|bz2|xz)$' THEN 'archive'
+  WHEN v.content_type = 'application/octet-stream' AND o.key ~* '\\.(parquet|avro|npy|npz|h5|pt|onnx|safetensors|ckpt|sqlite)$' THEN 'data'
+  WHEN v.content_type LIKE 'image/%' THEN 'image'
+  WHEN v.content_type LIKE 'video/%' OR v.content_type LIKE 'audio/%' THEN 'video'
+  WHEN v.content_type IN ('application/pdf', 'application/msword', 'application/rtf')
+    OR v.content_type LIKE 'application/vnd.openxmlformats%' OR v.content_type LIKE 'application/vnd.ms-%' THEN 'document'
+  WHEN v.content_type IN ('text/csv', 'application/json', 'application/x-ndjson', 'application/parquet', 'application/x-parquet', 'application/vnd.apache.parquet')
+    OR v.content_type LIKE '%+json' THEN 'data'
+  WHEN v.content_type LIKE 'text/%' OR v.content_type IN ('application/xml', 'application/yaml', 'application/javascript') THEN 'text'
+  WHEN v.content_type IN ('application/zip', 'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/x-7z-compressed',
+    'application/vnd.android.package-archive', 'application/x-apple-diskimage', 'application/x-msdownload') THEN 'archive'
+  ELSE 'other' END`);
 
 interface BucketRow {
   id: string;
@@ -26,6 +42,8 @@ interface BucketRow {
   created_at: Date;
   object_count: number;
   total_bytes: number;
+  last_write_at?: Date | null;
+  mix?: { kind: ContentKind; bytes: number }[];
   grant_permission: 'READ' | 'WRITE' | 'ADMIN' | null;
 }
 
@@ -41,6 +59,7 @@ const toDto = (r: BucketRow, userId: string, isAdmin: boolean): BucketDto => ({
   createdAt: iso(r.created_at)!,
   objectCount: r.object_count,
   totalBytes: Number(r.total_bytes),
+  ...(r.mix !== undefined && { lastWriteAt: iso(r.last_write_at ?? null), mix: r.mix.map((m) => ({ kind: m.kind, bytes: Number(m.bytes) })) }),
   permission: isAdmin ? 'ADMIN' : r.owner_id === userId ? 'OWNER' : (r.grant_permission ?? (r.public_read ? 'READ' : undefined)),
 });
 
@@ -52,15 +71,25 @@ export function bucketRoutes(app: FastifyInstance, ctx: AppContext) {
     const res = await ctx.db.execute(sql`
       SELECT b.id, b.name, b.owner_id, u.email AS owner_email, b.versioning_enabled, b.public_read, b.protected_mode, b.auto_lock, b.created_at,
              coalesce(s.cnt, 0)::int AS object_count, coalesce(s.bytes, 0)::bigint AS total_bytes,
+             s.last_write_at, coalesce(m.mix, '[]'::json) AS mix,
              g.permission AS grant_permission
       FROM buckets b
       JOIN users u ON u.id = b.owner_id
       LEFT JOIN bucket_grants g ON g.bucket_id = b.id AND g.user_id = ${user.id}
       LEFT JOIN LATERAL (
-        SELECT count(*) AS cnt, sum(v.size) AS bytes
+        SELECT count(*) AS cnt, sum(v.size) AS bytes, max(v.created_at) AS last_write_at
         FROM objects o JOIN object_versions v ON v.id = o.current_version_id
         WHERE o.bucket_id = b.id AND v.state = 'ACTIVE'
       ) s ON true
+      LEFT JOIN LATERAL (
+        SELECT json_agg(json_build_object('kind', k.kind, 'bytes', k.bytes) ORDER BY k.bytes DESC) AS mix
+        FROM (
+          SELECT ${CONTENT_KIND_SQL} AS kind, sum(v.size)::bigint AS bytes
+          FROM objects o JOIN object_versions v ON v.id = o.current_version_id
+          WHERE o.bucket_id = b.id AND v.state = 'ACTIVE'
+          GROUP BY 1
+        ) k
+      ) m ON true
       WHERE b.deleted_at IS NULL
         AND (${isAdmin} OR b.owner_id = ${user.id} OR g.id IS NOT NULL)
         AND (${q} = '' OR position(${q} in lower(b.name)) > 0)
@@ -108,11 +137,18 @@ export function bucketRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.get<{ Params: { bucket: string } }>('/api/buckets/:bucket', async (req) => {
     const { bucket, access } = await requireBucket(ctx, req, req.params.bucket, 'READ');
-    const [stats] = rowsOf<{ cnt: number; bytes: number }>(
+    const [stats] = rowsOf<{ cnt: number; bytes: number; last_write_at: Date | null }>(
       await ctx.db.execute(sql`
-        SELECT count(*)::int AS cnt, coalesce(sum(v.size), 0)::bigint AS bytes
+        SELECT count(*)::int AS cnt, coalesce(sum(v.size), 0)::bigint AS bytes, max(v.created_at) AS last_write_at
         FROM objects o JOIN object_versions v ON v.id = o.current_version_id
         WHERE o.bucket_id = ${bucket.id} AND v.state = 'ACTIVE'`),
+    );
+    const mix = rowsOf<{ kind: ContentKind; bytes: number }>(
+      await ctx.db.execute(sql`
+        SELECT ${CONTENT_KIND_SQL} AS kind, sum(v.size)::bigint AS bytes
+        FROM objects o JOIN object_versions v ON v.id = o.current_version_id
+        WHERE o.bucket_id = ${bucket.id} AND v.state = 'ACTIVE'
+        GROUP BY 1 ORDER BY 2 DESC`),
     );
     const [owner] = await ctx.db.select({ email: users.email }).from(users).where(eq(users.id, bucket.ownerId));
     return {
@@ -128,6 +164,8 @@ export function bucketRoutes(app: FastifyInstance, ctx: AppContext) {
         createdAt: iso(bucket.createdAt)!,
         objectCount: stats?.cnt ?? 0,
         totalBytes: Number(stats?.bytes ?? 0),
+        lastWriteAt: iso(stats?.last_write_at ?? null),
+        mix: mix.map((m) => ({ kind: m.kind, bytes: Number(m.bytes) })),
         permission: access.via === 'owner' ? 'OWNER' : access.level,
       } satisfies BucketDto,
     };

@@ -31,6 +31,8 @@ export interface UserDto {
   createdAt: string;
 }
 
+export type ContentKind = 'image' | 'video' | 'document' | 'data' | 'text' | 'archive' | 'other';
+
 export interface BucketDto {
   id: string;
   name: string;
@@ -43,6 +45,10 @@ export interface BucketDto {
   createdAt: string;
   objectCount?: number;
   totalBytes?: number;
+  /** newest version written to the bucket (list endpoint only) */
+  lastWriteAt?: string | null;
+  /** bytes per content family, largest first (list endpoint only) */
+  mix?: { kind: ContentKind; bytes: number }[];
   /** caller's effective permission */
   permission?: Permission | 'OWNER';
 }

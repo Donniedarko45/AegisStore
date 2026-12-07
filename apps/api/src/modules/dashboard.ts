@@ -34,7 +34,9 @@ export function dashboardRoutes(app: FastifyInstance, ctx: AppContext) {
       await ctx.db.execute(sql`
         SELECT id, action, actor_label, resource_type, metadata, created_at
         FROM audit_logs
-        WHERE ${isAdmin} OR actor_id = ${user.id}
+        WHERE (${isAdmin} OR actor_id = ${user.id})
+          -- sign-ins drown out storage events on the dashboard; the audit log still has them
+          AND action NOT LIKE 'auth.%' AND action <> 'object.preview'
         ORDER BY seq DESC LIMIT 10`),
     );
 

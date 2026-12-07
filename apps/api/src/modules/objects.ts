@@ -22,7 +22,7 @@ import { publishEvent } from '../core/redis';
 import type { StagedResult } from '@aegis/nodeclient';
 import { requireUser } from '../plugins/auth';
 
-type Q = { key?: string; versionId?: string };
+type Q = { key?: string; versionId?: string; preview?: string };
 
 /**
  * Integrity is judged against the durability baseline (the bucket's replica count): a HOT object
@@ -103,7 +103,7 @@ export function objectRoutes(app: FastifyInstance, ctx: AppContext) {
       const obj = await findObject(ctx, bucket.id, key);
       const version = obj ? await resolveVersion(ctx, obj, req.query.versionId) : null;
       if (!obj || !version) throw AppError.notFound('Object not found');
-      return serveObject(ctx, req, reply, bucket, key, version);
+      return serveObject(ctx, req, reply, bucket, key, version, { preview: req.query.preview === '1' });
     },
   );
 
@@ -839,8 +839,12 @@ export async function serveObject(
   bucket: BucketRow,
   key: string,
   version: typeof objectVersions.$inferSelect,
-  opts: { actor?: AuditEntry['actor'] } = {},
+  /** preview: the console's thumbnails and file preview. Still verified and audited (as object.preview), but not
+   *  counted as a download, so browsing a folder of images does not skew analytics or make objects HOT. */
+  opts: { actor?: AuditEntry['actor']; preview?: boolean } = {},
 ) {
+  const readAction = opts.preview ? 'object.preview' : 'object.download';
+  const countRead = () => !opts.preview && recordAccess(ctx, version.objectId, version.size);
   const candidates = await ctx.db
     .select({ r: replicas, node: storageNodes })
     .from(replicas)
@@ -899,8 +903,8 @@ export async function serveObject(
           reply.removeHeader('x-aegis-served-by');
           continue;
         }
-        await audit(ctx, req, { action: 'object.download', resourceType: 'object', resourceId: version.objectId, actor: opts.actor, metadata: { bucket: bucket.name, key, size: version.size, versionId: version.id, servedBy: node.name, fallbacks: attempts.length } });
-        recordAccess(ctx, version.objectId, version.size);
+        await audit(ctx, req, { action: readAction, resourceType: 'object', resourceId: version.objectId, actor: opts.actor, metadata: { bucket: bucket.name, key, size: version.size, versionId: version.id, servedBy: node.name, fallbacks: attempts.length } });
+        countRead();
         return reply.header('x-aegis-integrity', 'verified').send(body);
       } catch (err) {
         attempts.push(`${node.name}: ${(err as Error).message}`);
@@ -926,8 +930,8 @@ export async function serveObject(
         cb(new Error('checksum mismatch'));
       },
     });
-    await audit(ctx, req, { action: 'object.download', resourceType: 'object', resourceId: version.objectId, actor: opts.actor, metadata: { bucket: bucket.name, key, size: version.size, versionId: version.id, servedBy: node.name, streamed: true } });
-    recordAccess(ctx, version.objectId, version.size);
+    await audit(ctx, req, { action: readAction, resourceType: 'object', resourceId: version.objectId, actor: opts.actor, metadata: { bucket: bucket.name, key, size: version.size, versionId: version.id, servedBy: node.name, streamed: true } });
+    countRead();
     track(node.id, 1);
     reply.raw.once('close', () => track(node.id, -1));
     return reply.header('x-aegis-integrity', 'streaming').send(pipeline(blob.stream, verifier, () => undefined));

@@ -22,6 +22,14 @@
   --link: #0068d6;
   --focus: rgb(0 112 243 / 0.45);
 
+  /* brand: identity only (logo, active navigation, hero accents), never data or status */
+  --brand: #2f5bea;
+  --brand-2: #0ea5c6;
+  --brand-text: #2448c9;
+  --brand-soft: rgb(47 91 234 / 0.09);
+  --brand-glow: rgb(47 91 234 / 0.16);
+  --sidebar: #fcfcfc;
+
   /* status (reserved: never used for series identity; always shipped with icon + label) */
   --good: #0ca30c;
   --good-text: #0b6b0b;
@@ -44,6 +52,15 @@
   --series-4: #eda100;
   --grid: #ededed;
   --axis: #d4d4d4;
+
+  /* file families: identity for type icons and the bucket "what's inside" bar (always shown with a label) */
+  --kind-image: #7c5cff;
+  --kind-video: #d6409f;
+  --kind-document: #e5603b;
+  --kind-data: #12a37a;
+  --kind-text: #2a78d6;
+  --kind-archive: #c98a00;
+  --kind-other: #8b919a;
 
   --shadow-card: 0 0 0 1px var(--border), 0 1px 2px rgb(0 0 0 / 0.04);
   --shadow-raised: 0 0 0 1px var(--border), 0 2px 4px -1px rgb(0 0 0 / 0.04), 0 6px 16px -4px rgb(0 0 0 / 0.08);
@@ -68,6 +85,13 @@
   --link: #52a8ff;
   --focus: rgb(82 168 255 / 0.5);
 
+  --brand: #5b7cff;
+  --brand-2: #22c3e6;
+  --brand-text: #8ea4ff;
+  --brand-soft: rgb(91 124 255 / 0.14);
+  --brand-glow: rgb(91 124 255 / 0.22);
+  --sidebar: #050505;
+
   --good-text: #3fc23f;
   --good-soft: rgb(12 163 12 / 0.16);
   --warn-text: #f5b83d;
@@ -84,6 +108,14 @@
   --series-4: #c98500;
   --grid: #1c1c1c;
   --axis: #333333;
+
+  --kind-image: #9a80ff;
+  --kind-video: #e466aa;
+  --kind-document: #f07a54;
+  --kind-data: #2bbd8e;
+  --kind-text: #4b93ea;
+  --kind-archive: #e0a51c;
+  --kind-other: #7a8089;
 
   --shadow-card: 0 0 0 1px var(--border);
   --shadow-raised: 0 0 0 1px var(--border), 0 8px 24px -6px rgb(0 0 0 / 0.6);
@@ -105,6 +137,11 @@
   --color-accent-hover: var(--accent-hover);
   --color-accent-fg: var(--accent-fg);
   --color-link: var(--link);
+  --color-brand: var(--brand);
+  --color-brand-2: var(--brand-2);
+  --color-brand-text: var(--brand-text);
+  --color-brand-soft: var(--brand-soft);
+  --color-sidebar: var(--sidebar);
   --color-good: var(--good);
   --color-good-text: var(--good-text);
   --color-good-soft: var(--good-soft);
@@ -280,4 +317,30 @@ kbd,
       transform: none;
     }
   }
+}
+
+/* ------------------------------------------------------------------ brand surfaces */
+.brand-gradient {
+  background: linear-gradient(135deg, var(--brand) 0%, var(--brand-2) 100%);
+}
+/* soft glow behind hero sections: two radial washes over the surface, works in both themes */
+.hero-wash {
+  background:
+    radial-gradient(60% 120% at 0% 0%, var(--brand-glow), transparent 60%),
+    radial-gradient(50% 100% at 100% 0%, rgb(14 165 198 / 0.10), transparent 60%),
+    var(--surface);
+}
+.dot-grid {
+  background-image: radial-gradient(var(--border-2) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes spin-slow {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-float, .animate-spin-slow { animation: none !important; }
 }
